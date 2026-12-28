@@ -25,6 +25,13 @@ export function secretFile(name: string): string {
   }
 }
 
+/** Writes a file only this user can read, whole or not at all. */
+export function writePrivate(f: string, text: string) {
+  fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(f + '.tmp', text, { mode: 0o600 })
+  fs.renameSync(f + '.tmp', f)
+}
+
 /** ask: every risky step waits. untilWeb: waits only once the run has read outside content. never: no waiting. */
 export type Approval = 'ask' | 'untilWeb' | 'never'
 

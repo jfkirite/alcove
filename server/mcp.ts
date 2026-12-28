@@ -9,7 +9,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { DATA, secretFile, VERSION, WORKSPACE } from './config.ts'
+import { DATA, secretFile, VERSION, WORKSPACE, writePrivate } from './config.ts'
 import { sandboxedProgram } from './sandbox.ts'
 
 export type Connection = {
@@ -99,8 +99,15 @@ async function reconnect(c: Connection) {
         home = path.join(own, 'home'),
         work = path.join(own, 'files') // never shared with agents
       for (const d of [home, work]) fs.mkdirSync(d, { recursive: true, mode: 0o700 })
+      // In a file and not on the command line, which other programs can read and the system writes to its log.
+      const secrets = path.join(own, 'secrets.json')
+      if (c.sandbox) writePrivate(secrets, JSON.stringify(c.secrets))
       const p = c.sandbox
-        ? sandboxedProgram(`exec ${c.command}`, proxySocket, { env: c.secrets, home, workspace: work })
+        ? sandboxedProgram(`exec ${c.command}`, proxySocket, {
+            home,
+            workspace: work,
+            extra: ['--ro-bind', secrets, '/run/secrets.json'],
+          })
         : { command: '/usr/bin/bash', args: ['-c', `exec ${c.command}`] }
       const session = Object.fromEntries(
         ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'].filter(k => process.env[k]).map(k => [k, process.env[k]!]),

@@ -16,7 +16,10 @@ const relay = (socket, port) =>
   )
 const jobs = [relay('/run/proxy.sock', 3128)]
 if (fs.existsSync('/run/model.sock')) jobs.push(relay('/run/model.sock', 3129))
+// Secrets come in a file, because the system's log keeps the command lines of the sandbox.
+const secrets = '/run/secrets.json'
+const env = { ...process.env, ...(fs.existsSync(secrets) ? JSON.parse(fs.readFileSync(secrets, 'utf8')) : {}) }
 Promise.all(jobs).then(() => {
-  const p = spawn('/usr/bin/bash', ['-c', process.argv[2]], { stdio: 'inherit' })
+  const p = spawn('/usr/bin/bash', ['-c', process.argv[2]], { stdio: 'inherit', env })
   p.on('exit', (code, sig) => process.exit(sig ? 128 : (code ?? 1)))
 })
