@@ -70,6 +70,11 @@ export function locate(folder: string, p: string): { path: string; away: boolean
   offLimits(real)
   return { path: real, away: !within(real, root) }
 }
+/** Where a write inside a folder lands, with every link on the way followed. */
+export function landing(folder: string, p: string): string {
+  const root = fs.realpathSync(folder)
+  return followed(path.join(root, relative(root, p)))
+}
 const using = <T>(fd: number, fn: (fd: number) => T): T => {
   try {
     return fn(fd)

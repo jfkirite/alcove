@@ -96,6 +96,21 @@ export const stopDownload = (id: string) => {
   }
 }
 
+/** Where a download goes, seen from the models folder. */
+const folderOf = (j: Download) =>
+  j.kind === 'chat' ? path.join('chat', j.repo.replace('/', '__').replace(/^\.+/, '_')) : path.join('comfy', j.kind)
+/** The files that are being downloaded or wait for it. */
+export const arriving = () =>
+  [...jobs.values()]
+    .filter(j => ['queued', 'downloading', 'checking'].includes(j.state))
+    .map(j => path.join(folderOf(j), path.basename(j.file)))
+/** Takes downloads off the list when their file was deleted. The name of an unfinished one is longer. */
+export function dropDownloads(gone: string[]) {
+  for (const j of jobs.values())
+    if (gone.some(f => path.dirname(f) === folderOf(j) && path.basename(f).includes(path.basename(j.file))))
+      jobs.delete(j.id)
+}
+
 let busy = false
 async function pump() {
   if (busy) return
@@ -116,10 +131,7 @@ async function pump() {
   }
 }
 async function fetchOne(j: Download & { ctl: AbortController; sha256: string; commit: string }) {
-  const dir =
-    j.kind === 'chat'
-      ? path.join(modelsDir(), 'chat', j.repo.replace('/', '__').replace(/^\.+/, '_'))
-      : path.join(modelsDir(), 'comfy', j.kind)
+  const dir = path.join(modelsDir(), folderOf(j))
   fs.mkdirSync(dir, { recursive: true })
   let target = path.join(dir, path.basename(j.file))
   j.state = 'downloading'

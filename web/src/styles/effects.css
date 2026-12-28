@@ -1,0 +1,28 @@
+/* When things may move. What moves, and what Calm leaves of it, is up to each look. */
+
+/* Nobody can see the window. */
+:root[data-hidden] *,
+:root[data-hidden] *::before,
+:root[data-hidden] *::after {
+  animation-play-state: paused !important;
+}
+:root[data-effects='off'] *,
+:root[data-effects='off'] *::before,
+:root[data-effects='off'] *::after,
+:root[data-effects='off'] *::backdrop {
+  animation: none !important;
+  transition: none !important;
+}
+/* The window comes to rest while a question waits for the user, who may be away. */
+:root[data-waiting] .dot.live {
+  animation: none;
+}
+/* Before the settings are there, the computer's own wish counts. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-effects]) *,
+  :root:not([data-effects]) *::before,
+  :root:not([data-effects]) *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

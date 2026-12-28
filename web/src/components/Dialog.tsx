@@ -1,12 +1,13 @@
 // A window on top of the page.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './controls.tsx'
 
 type DialogProps = { title: string; wide?: boolean; full?: boolean; onClose: () => void; children: ReactNode }
 /** A window over the app. Escape closes it, and focus returns to where it was. */
 export function Dialog({ title, wide, full, onClose, children }: DialogProps) {
   const box = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  // Closed while it is still on the page. After that, the browser no longer gives the focus back.
+  useLayoutEffect(() => {
     const d = box.current
     if (d && !d.open) d.showModal()
     return () => d?.close()

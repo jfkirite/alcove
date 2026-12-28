@@ -76,36 +76,20 @@
   background: var(--surface);
   box-shadow: var(--shadow);
 }
-.composer.busy .prompt::before {
-  position: absolute;
-  z-index: -1;
-  inset: -6px;
-  border-radius: 30px;
-  background: var(--accent);
-  filter: blur(12px);
-  opacity: 0.18;
-  animation: glow 1.6s ease-in-out infinite alternate;
-  content: '';
-}
-.composer.busy {
-  isolation: isolate;
-}
-@keyframes glow {
-  to {
-    opacity: 0.5;
-  }
-}
-.prompt textarea {
+/* The box around it shows that it is in use. */
+:is(.prompt, .change) textarea {
   display: block;
   width: 100%;
   max-height: 260px;
-  margin-bottom: 12px;
   padding: 2px 8px;
   border: 0;
   outline: 0;
   background: none;
   font-size: 16px;
   resize: none;
+}
+.prompt textarea {
+  margin-bottom: 12px;
 }
 .prompt-bar {
   display: flex;
@@ -273,15 +257,15 @@
 }
 
 /* One step of an agent ----------------------------------------------------- */
-.tool {
+/* While it runs it has the colour of the work it belongs to. */
+.tool:not(.running) {
   --accent: var(--idle);
+}
+.tool {
   overflow: clip;
   border: 1px solid var(--line);
   border-radius: var(--radius-large);
   background: var(--surface);
-}
-.tool.running {
-  --accent: var(--chat);
 }
 .tool.waiting {
   --accent: var(--image);
@@ -507,6 +491,13 @@
   margin-right: 6px;
 }
 
+/* A picture or video that is being made, and how far it is. */
+.tool-making {
+  padding: 0 14px 12px;
+}
+.tool-making:empty {
+  display: none;
+}
 .tool-progress {
   display: flex;
   flex-wrap: wrap;
@@ -588,6 +579,7 @@
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word; /* a price that is cut in two can be misread. The table can be scrolled instead */
 }
 .prose :not(pre) > code {
   padding: 0.15em 0.4em;

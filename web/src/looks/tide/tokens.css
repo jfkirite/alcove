@@ -1,0 +1,120 @@
+/* Tide: by day a bay in the morning, by night the same bay. */
+@property --water {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --water-mid {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --water-far {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --glint {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
+@scope (:root[data-look='tide']) {
+  :scope {
+    --bg: light-dark(#eef3f3, #12232c);
+    --surface: light-dark(#fcfdfc, #1a2f39);
+    --sunk: light-dark(#dfe7e8, #0c1a22);
+    --ink: light-dark(#13252c, #e5eeef);
+    --soft: light-dark(#43555c, #a3b7bd);
+    --line: light-dark(#cad6d8, #2b444f);
+    --edge: light-dark(#6d838a, #6f8b96);
+
+    --chat: light-dark(#1b5a94, #8abdf0);
+    --code: light-dark(#17684f, #78cfae);
+    --image: light-dark(#8a5100, #efb768);
+    --video: light-dark(#a43657, #f39cb1);
+    --agent: light-dark(#5e4a9d, #bbabf3);
+    --idle: light-dark(#5b6d74, #94a8af);
+    --bad: light-dark(#a8322b, #ff9d92);
+    --on-accent: light-dark(#fff, #0c1a22);
+    --shadow: 0 14px 34px -16px light-dark(#13252c52, #000b);
+
+    /* The same five colours as water, at its surface and further down: open sea, lagoon, evening light, coral and dusk. */
+    --chat-water: light-dark(#a6d0ea, #2e6d9b);
+    --chat-low: light-dark(#83b5dc, #1c4570);
+    --code-water: light-dark(#a5dac8, #267a68);
+    --code-low: light-dark(#7cc1b8, #14505a);
+    --image-water: light-dark(#facf98, #cf8f3e);
+    --image-low: light-dark(#efab88, #7f4438);
+    --video-water: light-dark(#f6c3c7, #b3637a);
+    --video-low: light-dark(#dc9fbb, #603a61);
+    --agent-water: light-dark(#cdc7f1, #6664b0);
+    --agent-low: light-dark(#a5a6dc, #38356f);
+    --idle-water: light-dark(#a9c4ce, #4d7485);
+    --idle-low: light-dark(#8badb9, #2c4b59);
+    --glint: light-dark(#fff, #e9dfc1);
+
+    /* The stone of the arch, and the light behind it. */
+    --stone: light-dark(#c3cfd1, #29434f);
+    --stone-lit: light-dark(#e3e9e8, #41606d);
+    --stone-side: light-dark(#b4c3c6, #213a46);
+    --stone-wet: light-dark(#5d7b8466, #0a171f80);
+    --gate-sky: light-dark(#fadcd1, #12344a);
+    --dawn: light-dark(#f7ddd5, #17384b);
+    --disc: light-dark(#fffdf7, #f3e6c4);
+
+    --found: light-dark(var(--image-water), #cf8f3e66);
+
+    --sign: 9px;
+    --radius: 11px;
+    --radius-large: 16px;
+    /* Worn by water, so no two corners are the same. */
+    --pebble: 22px 19px 23px 18px / 19px 22px 18px 21px;
+
+    /* How things move here: they float up and settle, and drain away slowly. */
+    --float: cubic-bezier(0.2, 0.9, 0.25, 1.12);
+    --tide: cubic-bezier(0.32, 0.02, 0.18, 1);
+    /* One length of a wave, to cut the edge of water with. */
+    --wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='20' preserveAspectRatio='none' viewBox='0 0 520 20'%3E%3Cpath d='M0 11C28 11 44 8 74 8S122 12.500 150 12.500 196 9.500 226 9.500 262 13 292 13 336 7.500 370 7.500 418 12 446 12 492 11 520 11V18H0z'/%3E%3C/svg%3E");
+    /* Light on a swell: long and thin, and larger the nearer it is. */
+    --glints: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='760' height='190'%3E%3Cpath d='M60 12q34-3 68 0-34 3-68 0M250 20q42-3.500 84 0-42 3-84 0M480 9q26-2.500 52 0-26 2.500-52 0M640 26q38-3.500 76 0-38 3.500-76 0M10 44q55-4.500 110 0-55 4-110 0M380 46q60-5 120 0-60 4.500-120 0M190 70q64-5.500 128 0-64 5-128 0M560 74q74-6 148 0-74 5.500-148 0M60 102q80-7 160 0-80 6-160 0M390 112q70-6 140 0-70 6-140 0'/%3E%3C/svg%3E");
+  }
+
+  :scope,
+  [data-mode] {
+    --water-mid: light-dark(
+      color-mix(in srgb, var(--water) 58%, var(--bg)),
+      color-mix(in srgb, var(--low) 92%, var(--bg))
+    );
+    --water-far: light-dark(
+      color-mix(in srgb, var(--water) 30%, var(--bg)),
+      color-mix(in srgb, var(--low) 48%, var(--bg))
+    );
+  }
+  :scope,
+  [data-mode='chat'] {
+    --water: var(--chat-water);
+    --low: var(--chat-low);
+  }
+  [data-mode='code'] {
+    --water: var(--code-water);
+    --low: var(--code-low);
+  }
+  [data-mode='image'] {
+    --water: var(--image-water);
+    --low: var(--image-low);
+  }
+  [data-mode='video'] {
+    --water: var(--video-water);
+    --low: var(--video-low);
+  }
+  [data-mode='agent'] {
+    --water: var(--agent-water);
+    --low: var(--agent-low);
+  }
+  [data-mode='idle'] {
+    --water: var(--idle-water);
+    --low: var(--idle-low);
+  }
+}

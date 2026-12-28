@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { LookupFunction, Socket } from 'node:net'
+import type { Reading } from './reader.ts'
 
 const blocked = new net.BlockList()
 for (const [a, p] of [
@@ -138,7 +139,7 @@ export const hide = (text: string, secrets: string[]) =>
     .sort((a, b) => b.length - a.length) // one key can be the beginning of another
     .reduce((t, s) => t.replaceAll(s, '•••'), text)
 
-export type Page = { url: string; status: number; type: string; body: Buffer }
+export type Page = { url: string; status: number; type: string; body: Buffer; /** It was longer. */ cut: boolean }
 type GetOptions = {
   signal?: AbortSignal
   /** Gets a whole file of at most this many bytes, and only over https. Without it, long pages are cut. */
@@ -188,8 +189,8 @@ function once(url: URL, o: GetOptions): Promise<Page | { redirect: string }> {
         }
         const chunks: Buffer[] = []
         let size = 0
-        const finish = () =>
-          resolve({ url: url.href, status, type: res.headers['content-type'] ?? '', body: Buffer.concat(chunks) })
+        const finish = (cut = false) =>
+          resolve({ url: url.href, status, type: res.headers['content-type'] ?? '', body: Buffer.concat(chunks), cut })
         res.on('data', (c: Buffer) => {
           if (size + c.length > max) {
             if (o.file) {
@@ -197,14 +198,14 @@ function once(url: URL, o: GetOptions): Promise<Page | { redirect: string }> {
               return reject(new Error(`It is larger than ${Math.round(max / 1e6)} MB.`))
             }
             chunks.push(c.subarray(0, max - size))
-            finish()
+            finish(true)
             res.destroy()
             return
           }
           size += c.length
           chunks.push(c)
         })
-        res.on('end', finish)
+        res.on('end', () => finish())
         res.on('error', reject)
       },
     )
@@ -241,7 +242,11 @@ function createGuardProxy(): http.Server {
           fail(e)
         }
       })
-      up.on('error', fail)
+      // The person sees this in the Browser panel, in place of the page.
+      up.on('error', (e: NodeJS.ErrnoException) => {
+        const known = /^(ENOTFOUND|EAI_AGAIN|ECONN|ENET|EHOST|ETIMEDOUT)/.test(e.code ?? '')
+        fail(known ? new Error(`${url.host} can't be reached. Check the address and your internet connection.`) : e)
+      })
       req.on('error', () => up.destroy())
       res.on('error', () => up.destroy())
       req.pipe(up)
@@ -291,67 +296,12 @@ export async function startProxies(dir: string): Promise<{ socket: string; port:
   }
 }
 
-const ENT: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  ndash: '–',
-  mdash: '—',
-  hellip: '…',
-  rsquo: '’',
-  lsquo: '‘',
-  rdquo: '”',
-  ldquo: '“',
-}
-export const decodeEntities = (s: string) =>
-  s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e: string) => {
-    if (e[0] !== '#') return ENT[e.toLowerCase()] ?? m
-    const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1))
-    return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ''
-  })
-
-export function htmlToText(html: string, base: string): string {
-  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? ''
-  let h = html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style|noscript|svg|template|iframe|head|nav|footer|form)\b[\s\S]*?<\/\1\s*>/gi, ' ')
-  const main = /<(main|article)\b[^>]*>([\s\S]*)<\/\1>/i.exec(h)
-  if (main && main[2].length > 600) h = main[2]
-  h = h
-    .replace(/<a\b[^>]*?href\s*=\s*["']([^"'#][^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, t: string) => {
-      const label = t
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-      if (!label) return ''
-      try {
-        const u = new URL(decodeEntities(href), base)
-        return u.protocol.startsWith('http') ? `[${label}](${u.href})` : label
-      } catch {
-        return label
-      }
-    })
-    .replace(/<h([1-6])\b[^>]*>/gi, (_, n: string) => '\n\n' + '#'.repeat(Number(n)) + ' ')
-    .replace(/<li\b[^>]*>/gi, '\n- ')
-    .replace(/<(br|\/p|\/div|\/h[1-6]|\/tr|\/li|\/section|\/pre)\b[^>]*>/gi, '\n')
-    .replace(/<\/t[dh]>/gi, ' | ')
-    .replace(/<[^>]+>/g, '')
-  const text = decodeEntities(h)
-    .replace(/[ \t\u00a0]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-  return (title ? `# ${decodeEntities(title).trim()}\n\n` : '') + text
-}
-
-/** Converts a page off the main thread, so a page built to be slow can't freeze the app. */
-export function pageText(html: string, base: string): Promise<string> {
+/** Reads a page off the main thread, so a page built to be slow can't freeze the app. */
+export function readHtml(html: string, base: string): Promise<Reading> {
   return new Promise((ok, no) => {
     const w = new Worker(new URL('./html-worker.ts', import.meta.url), {
-      workerData: { html: html.slice(0, 600_000), base },
+      workerData: { html: html.slice(0, 3_000_000), base },
+      resourceLimits: { maxOldGenerationSizeMb: 512 },
     })
     const t = setTimeout(() => {
       void w.terminate()

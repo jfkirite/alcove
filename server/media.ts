@@ -143,7 +143,17 @@ export function split(total: number, most: number): number[] {
 /** Frames that are enlarged together. More of them would fill the computer's memory at 1920 x 1080. */
 const ENLARGE = 48
 
-export async function generate(
+/** How many pictures and videos are being made, or wait for their turn. */
+export let making = 0
+export async function generate(...work: Parameters<typeof make>): Promise<Made> {
+  making++
+  try {
+    return await make(...work)
+  } finally {
+    making--
+  }
+}
+async function make(
   kind: 'image' | 'video',
   a: Record<string, unknown>,
   tell: Tell,

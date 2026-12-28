@@ -1,9 +1,21 @@
 // The app window and its icon by the clock. All the work happens in a separate local server process; this starts it, shows it and stops it.
-const { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, session, shell } = require('electron')
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Notification,
+  Tray,
+  dialog,
+  nativeImage,
+  nativeTheme,
+  session,
+  shell,
+} = require('electron')
 const { execFileSync, spawn } = require('node:child_process')
 const fs = require('node:fs')
 const net = require('node:net')
 const path = require('node:path')
+const browserPanel = require('./browser.cjs')
 
 const source = path.join(__dirname, '..'),
   packed = app.isPackaged,
@@ -17,12 +29,22 @@ const home =
 const marker = path.join(process.env.ALCOVE_DATA || path.join(home, 'data'), 'run', 'link')
 app.setPath('userData', path.join(home, 'window'))
 let win = null,
+  ready = null,
   tray = null,
   server = null,
   link = '',
   quitting = false,
-  name = 'Alcove'
+  name = 'Alcove',
+  ground = [] // the colour of the empty window by day and by night, which depends on the look
 
+/** Web pages only come into this window if Chromium's sandbox holds them. Otherwise the AI uses a separate Chrome. */
+const sandboxed = !app.commandLine.hasSwitch('no-sandbox')
+const panel = browserPanel({
+  service,
+  now: () => (win?.isDestroyed() ? null : win),
+  make: () => win ?? makeWindow(),
+  origin: () => (link ? new URL(link).origin : ''),
+})
 const free = port =>
   new Promise(ok => {
     const s = net.createServer()
@@ -74,15 +96,16 @@ async function start() {
   } catch {
     link = ''
   }
-  const port = (await free(7345)) || (await free(0)),
+  const port = Number(process.env.ALCOVE_PORT) || (await free(7345)) || (await free(0)),
     log = path.join(home, 'server.log'),
     out = fs.openSync(log, 'w', 0o600)
   fs.rmSync(marker, { force: true })
   server = spawn(node, [path.join(service, 'server', 'index.ts')], {
     cwd: packed ? home : source,
-    env: { ...cleanEnv(), ALCOVE_PORT: String(port) },
-    stdio: ['ignore', out, out],
+    env: { ...cleanEnv(), ALCOVE_PORT: String(port), ALCOVE_PANEL: sandboxed ? '1' : '' },
+    stdio: ['ignore', out, out, 'ipc'], // the private channel for the Browser panel
   })
+  panel.serve(server)
   server.on('error', e => {
     server = null
     dialog.showErrorBox('The app could not start', e.message)
@@ -104,13 +127,24 @@ async function start() {
   }
   throw new Error(`The app did not start. Details are in ${log}`)
 }
+/** What the server says about the name and the look. */
+function about(a) {
+  name = a.name
+  if (!a.ground) return // an older version that still runs in the background
+  ground = a.ground
+  win?.setBackgroundColor(ground[+nativeTheme.shouldUseDarkColors])
+}
 function show() {
-  if (win) {
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
-    return
-  }
+  const w = win ?? makeWindow()
+  void ready.then(() => {
+    if (w !== win) return
+    if (w.isMinimized()) w.restore()
+    w.show()
+    w.focus()
+  })
+}
+/** Makes the window without showing it yet. */
+function makeWindow() {
   const origin = new URL(link).origin
   win = new BrowserWindow({
     width: 1320,
@@ -120,10 +154,17 @@ function show() {
     show: false,
     title: name,
     autoHideMenuBar: true,
-    backgroundColor: '#1b2321',
+    backgroundColor: ground[+nativeTheme.shouldUseDarkColors],
     icon: picture('icon.png'),
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      preload: sandboxed ? path.join(__dirname, 'preload.cjs') : undefined,
+    },
   })
+  panel.follow(win)
   const outside = url => {
     try {
       if (['https:', 'http:'].includes(new URL(url).protocol) && new URL(url).origin !== origin)
@@ -148,11 +189,12 @@ function show() {
       win.hide()
     }
   })
-  win.once('ready-to-show', () => win.show())
+  ready = new Promise(ok => win.once('ready-to-show', ok))
   win.on('closed', () => {
     win = null
   })
   void win.loadURL(link)
+  return win
 }
 let saved = null
 /** The Download button saves straight to Downloads, beside earlier files and never over them. */
@@ -231,7 +273,7 @@ async function menu() {
   if (!tray || quitting) return
   const a = await call('app').catch(() => null)
   if (!tray || quitting) return
-  if (a) name = a.name
+  if (a) about(a)
   const doing = !a
     ? 'Not responding'
     : a.waiting
@@ -292,9 +334,7 @@ else {
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([{ role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]),
     )
-    // Otherwise a word list for spelling is fetched from Google at the first start, and nothing should be without asking.
-    session.defaultSession.setSpellCheckerLanguages([])
-    session.defaultSession.setSpellCheckerEnabled(false)
+    panel.noSpelling(session.defaultSession)
     session.defaultSession.on('will-download', download)
     session.defaultSession.setPermissionRequestHandler((_w, what, answer) =>
       answer(what === 'clipboard-sanitized-write'),
@@ -306,9 +346,7 @@ else {
       app.quit()
       return
     }
-    name = await call('app')
-      .then(a => a.name)
-      .catch(() => name)
+    await call('app').then(about, () => {})
     if (canTray()) {
       tray = new Tray(nativeImage.createFromPath(picture('tray.png')))
       tray.on('click', () => (win?.isVisible() && win.isFocused() ? win.hide() : show()))
@@ -322,6 +360,7 @@ else {
   })
   app.on('before-quit', () => {
     quitting = true
+    panel.end()
   })
   app.on('will-quit', e => {
     if (!server && !link) return

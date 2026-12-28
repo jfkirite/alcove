@@ -172,17 +172,20 @@ export function inspect(): string[] {
         cb = clip(b)
       const w = Math.min(x.right, y.right, ca.r, cb.r) - Math.max(x.left, y.left, ca.l, cb.l),
         h = Math.min(x.bottom, y.bottom, ca.b, cb.b) - Math.max(x.top, y.top, ca.t, cb.t)
-      if (w > 1 && h > 1 && !(a.matches('.side-item > button') && b.matches('.icon-button')))
+      if (w > 1 && h > 1 && !(a.matches('.side-item > button, .search > .input') && b.matches('.icon-button')))
         say('overlaps', b, `"${(a.innerText || a.getAttribute('aria-label') || '').slice(0, 20)}"`)
     }
   // The focus ring must be whole
   const before = document.activeElement as HTMLElement | null
   before?.blur?.()
-  const rolls = (e: any) => {
+  // It can be scrolled into view, and nothing nearer than that cuts it off
+  const rolls = (e: any, w: number) => {
+    const r = e.getBoundingClientRect()
     for (let p = e.parentElement; p; p = p.parentElement) {
-      const s = getComputedStyle(p)
+      const s = getComputedStyle(p),
+        b = p.getBoundingClientRect()
       if (/(auto|scroll)/.test(s.overflowY)) return true
-      if (/(hidden|clip)/.test(s.overflowY)) return false
+      if (/(hidden|clip)/.test(s.overflowY) && (r.top - w < b.top || r.bottom + w > b.bottom)) return false
     }
     return false
   }
@@ -194,14 +197,14 @@ export function inspect(): string[] {
       w = s.outlineStyle === 'none' ? 0 : parseFloat(s.outlineWidth) + Math.max(0, parseFloat(s.outlineOffset)),
       r = e.getBoundingClientRect(),
       c = clip(e)
-    if (!w && !e.matches('.prompt textarea')) say('no focus ring', e)
+    if (!w && !e.matches(':is(.prompt, .change) textarea')) say('no focus ring', e)
     if (r.top < c.t || r.bottom > c.b) continue
     if (
       w &&
       parseFloat(s.outlineOffset) >= 0 &&
       (r.left - w < c.l - 0.6 ||
         r.right + w > c.r + 0.6 ||
-        (!rolls(e) && (r.top - w < c.t - 0.6 || r.bottom + w > c.b + 0.6)))
+        (!rolls(e, w) && (r.top - w < c.t - 0.6 || r.bottom + w > c.b + 0.6)))
     )
       say('focus ring cut off', e)
   }

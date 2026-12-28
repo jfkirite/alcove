@@ -1,0 +1,90 @@
+/* Lantern: a wall in soft shade by day, a dark room by night, and the colours of its light. */
+@scope (:root[data-look='lantern']) {
+  :scope {
+    /* A wall in soft shade, panes of frosted glass in front of it, and what is set into the glass. */
+    --bg: light-dark(#e0e6ea, #171a1c);
+    --surface: light-dark(#ffffffa8, #d5e3ea0f);
+    --glass: light-dark(#f7fafbf0, #262b2ef0);
+    --frost: light-dark(#ffffff9e, #2a303385); /* the prompt box, which blurs what is behind it */
+    --side: light-dark(#ffffff85, #cfe0ea0d);
+    --lit: light-dark(#ffffffe0, #d5e3ea1f); /* a piece of glass that is lit, such as the current page */
+    --sheet: light-dark(#ffffff94, #d5e3ea0d);
+    --groove: light-dark(#ffffffb0, #00000040);
+    --field: light-dark(#ffffff8c, #0000003d);
+    --sunk: light-dark(#1b2c3514, #00000052);
+    --ink: light-dark(#192226, #edf1f1);
+    --soft: light-dark(#445056, #b4bec1);
+    --line: light-dark(#1b2c3526, #ffffff1f);
+    --edge: light-dark(#6f7c83, #7f8a8e);
+
+    --chat: light-dark(#2857b4, #a3bff5);
+    --code: light-dark(#13664b, #84d2b3);
+    --image: light-dark(#874703, #f2b871);
+    --video: light-dark(#a1305c, #f3a0bd);
+    --agent: light-dark(#6640a6, #c6aff4);
+    --idle: light-dark(#5f6d73, #9aa6aa);
+    --bad: light-dark(#ad2c25, #ff9f95);
+    --on-accent: light-dark(#fff, #14191b); /* text on --fill */
+
+    /* The lantern in each colour: as sunlight through tinted glass, or as a lamp in a dark room. */
+    --lamp-chat: light-dark(#78adff, #649ce4);
+    --lamp-code: light-dark(#62cfa1, #46a883);
+    --lamp-image: light-dark(#ffb638, #e79a3f);
+    --lamp-video: light-dark(#fb8fb0, #d9688f);
+    --lamp-agent: light-dark(#b393f7, #9477dd);
+
+    /* Shadows fall to the bottom left, away from the light. */
+    --shadow: -10px 22px 44px -22px light-dark(#1b2c3566, #000000b3), 0 1px 2px light-dark(#1b2c351f, #0000004d);
+    --raised: inset 0 1px 0 light-dark(#fff, #ffffff1f), -1px 2px 3px -1px light-dark(#1b2c3526, #00000059);
+    --pressed-in: inset -1px 2px 3px -1px light-dark(#1b2c3530, #00000080);
+
+    --fill: var(--accent);
+    --lamp: var(--lamp-chat);
+    --found: light-dark(#ffb63866, #e79a3f5c);
+
+    --ease: cubic-bezier(0.22, 0.8, 0.3, 1);
+  }
+
+  /* Defined again for each kind of work, because they contain its colour. */
+  :scope,
+  [data-mode] {
+    --fill: var(--accent);
+    --on-accent: light-dark(#fff, #14191b);
+    /* The light comes from the top right, so the edges of the glass catch it there. */
+    --rim: linear-gradient(
+      215deg,
+      light-dark(#fff, color-mix(in srgb, var(--lamp) 45%, #ffffffb0)),
+      light-dark(#ffffffd0, #ffffff24) 34%,
+      light-dark(#ffffff70, #ffffff12) 70%,
+      light-dark(#ffffffc0, #ffffff30)
+    );
+    --rim-top: light-dark(#fff, #ffffff3d);
+    --rim-low: light-dark(#ffffffa6, #ffffff1a);
+    /* The long edge of a pane: bright at the height of the lantern */
+    --edge-lit: linear-gradient(
+      light-dark(#ffffff80, #ffffff14),
+      light-dark(#fff, color-mix(in srgb, var(--lamp) 55%, #ffffff80)) 32%,
+      light-dark(#ffffff80, #ffffff14) 80%
+    );
+  }
+  [data-mode='chat'] {
+    --lamp: var(--lamp-chat);
+  }
+  [data-mode='code'] {
+    --lamp: var(--lamp-code);
+  }
+  [data-mode='image'] {
+    --fill: light-dark(#f1a631, #f2b871); /* amber is a light colour, so its text is dark */
+    --on-accent: light-dark(#291600, #14191b);
+    --lamp: var(--lamp-image);
+  }
+  [data-mode='video'] {
+    --lamp: var(--lamp-video);
+  }
+  [data-mode='agent'] {
+    --lamp: var(--lamp-agent);
+  }
+  [data-mode='idle'] {
+    --lamp: var(--idle);
+  }
+}

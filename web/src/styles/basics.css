@@ -1,0 +1,219 @@
+/* Below a message: copy, change, ask again, and its versions --------------------- */
+.turn.mine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+/* The row stands in the space between two messages, which is there anyway. */
+.turn-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 28px;
+  margin-bottom: -20px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.answered > .turn-tools {
+  margin-top: -6px;
+  margin-left: -9px; /* the words of the first button stand below those of the answer */
+}
+.turn.mine > .turn-tools {
+  justify-content: flex-end;
+}
+/* The arrows have a shape of their own, which must not touch the message. */
+.turn.mine > .turn-tools:has(> .versions) {
+  margin: 4px 0 -24px;
+}
+@media (max-width: 600px) {
+  .answered > .turn-tools {
+    margin-left: -3px;
+  }
+  /* The words alone fit in one row. */
+  .turn-actions .button svg {
+    display: none;
+  }
+}
+.turn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+}
+.turn-actions .button {
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: inherit;
+}
+.turn-actions .button svg {
+  width: 15px;
+}
+.turn-actions .select {
+  height: 28px;
+  font-size: inherit;
+}
+/* Only the last answer always shows its buttons. The others show theirs when they are pointed at or used. */
+@media (hover: hover) {
+  .turn:not(:nth-last-child(-n + 2)) .turn-actions {
+    opacity: 0;
+  }
+  .turn:is(:hover, :focus-within) .turn-actions {
+    opacity: 1;
+  }
+}
+/* The arrows between versions are one piece, which stands below the first word. */
+.answered > .turn-tools:has(> .versions) {
+  margin-left: 0;
+}
+.versions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  border-radius: var(--round);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.versions > span {
+  flex: none;
+}
+.versions > .truncate {
+  flex: 0 1 auto;
+  max-width: 200px;
+  margin: 0 12px 0 4px;
+}
+
+/* The message, opened for writing. It looks like the prompt box, which works the same way. */
+.change {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px;
+  border: 1.5px solid var(--accent);
+  border-radius: 20px;
+  background: var(--surface);
+}
+.change .attached {
+  padding: 8px 6px 0;
+}
+.change textarea {
+  max-height: 40vh;
+}
+.change > .note {
+  padding: 0 8px;
+}
+.change-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Finding and renaming chats ------------------------------------------------------- */
+.search {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-top: 12px;
+}
+.search > svg {
+  position: absolute;
+  left: 13px;
+  color: var(--soft);
+  pointer-events: none;
+}
+.search .input {
+  flex: 1;
+  height: var(--control);
+  padding: 0 34px 0 40px;
+}
+.search > .icon-button {
+  position: absolute;
+  right: 4px;
+}
+.found > section {
+  padding: 4px 0;
+  border-radius: var(--radius);
+}
+.found > section[aria-current] {
+  background: var(--surface);
+}
+.found button {
+  width: 100%;
+  border-radius: var(--radius);
+}
+.found button:hover {
+  background: var(--hover);
+}
+.found-chat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 13px;
+  font-weight: 500;
+}
+.found-chat .truncate {
+  flex: 0 1 auto;
+}
+.found-chat .note {
+  display: flex;
+  flex: 0 2 auto;
+  align-items: center;
+  gap: 4px;
+  max-width: 45%;
+  margin-left: auto;
+  padding: 0;
+  font-weight: 400;
+}
+.found-chat .note svg {
+  flex: none;
+}
+.found-place {
+  display: -webkit-box;
+  padding: 0 13px 0 calc(23px + var(--sign)); /* below the title */
+  overflow: hidden;
+  border-block: 4px solid transparent;
+  background-clip: border-box;
+  color: var(--soft);
+  font-size: 13px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+mark {
+  border-radius: 3px;
+  background: var(--found);
+  color: var(--ink);
+}
+::highlight(found) {
+  background: var(--found);
+}
+
+/* The name stays where it was, so only its frame is new. */
+.rename {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.rename > .dot {
+  position: absolute;
+  left: 13px;
+}
+.rename > .input {
+  height: 34px;
+  padding: 0 12px 0 calc(22px + var(--sign));
+}
+.rename > .input:focus-visible {
+  outline-offset: -1px;
+}
+.side-item.renamable .icon-button:nth-last-child(2) {
+  right: 32px;
+}
+.side-item.renamable:hover > button:first-child,
+.side-item.renamable:focus-within > button:first-child {
+  padding-right: 66px;
+}

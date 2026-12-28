@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Harness, State } from '../web/src/api.ts'
-import type { Message, Part } from '../server/db.ts'
+import type { How, Message, Part } from '../server/db.ts'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'alcove-agents-')),
   bin = path.join(tmp, 'bin'),
@@ -195,6 +195,39 @@ test('Sends the conversation so far along with the new message', async () => {
   await reply('gemini', 'and more', undefined, { chatId: first.chatId })
   const sent = noted().findLast(m => m.method === 'session/prompt')!.params.prompt[0].text
   assert.match(sent, /User: my first words\n\nAssistant: Got text\n\nThe user's new message:\nand more/)
+})
+
+test('Another answer comes from the same agent, which only hears what is shown', async () => {
+  const { chatId } = await reply('gemini', 'my first words')
+  const chat = () => call<Chat & { how: Record<string, How> }>(`chats/${chatId}`)
+  const again = async (more: object) => {
+    const [message] = (await chat()).messages
+    await call(`chats/${chatId}/again`, { message: message.id, mode: 'chat', harness: 'alcove', ...more })
+    while ((await chat()).runId) await wait(40)
+    const { messages, how } = await chat()
+    return { messages, how: how[messages.at(-1)!.id], parts: messages.at(-1)!.parts }
+  }
+  const heard = () => noted().findLast(m => m.method === 'session/prompt')!.params.prompt[0].text
+  await reply(
+    'gemini',
+    'PERMIT',
+    async (parts, runId) => {
+      if (!parts.some(p => p.type === 'tool' && p.state === 'waiting')) return
+      // A question is open, and nothing may take its place.
+      await assert.rejects(again({}), /still working/)
+      await call(`runs/${runId}/answer`, { part: (parts.at(-1) as Tool).id, decision: 'no' })
+    },
+    { chatId },
+  )
+  const same = await again({})
+  assert.equal(same.how.harness, 'gemini', 'whatever the prompt box says now')
+  assert.equal(same.messages.length, 2)
+  assert.equal(heard(), 'my first words')
+  await again({ text: 'my better words' })
+  assert.equal(heard(), 'my better words')
+  const other = await again({ picked: 'a model that is not here' })
+  assert.equal(other.how.harness, 'alcove', 'a picked model is for the built-in agent')
+  assert.ok(!texts({ parts: other.parts, chatId }, 'status').some(t => /Gemini/.test(t)))
 })
 
 test('A step waits for the answer and shows everything it would do', async () => {

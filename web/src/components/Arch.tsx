@@ -18,13 +18,15 @@ export function Arch({ level, size = 40, busy, mark }: Props) {
       <clipPath id={id}>
         <path d={SHAPE} />
       </clipPath>
-      <path className="arch-edge" d={SHAPE} />
       <g clipPath={`url(#${id})`}>
         <rect className="arch-room" width="48" height="60" />
         <g className="arch-fill" style={{ transform: `translateY(${top}px)` }}>
-          <path d="M-48 3q12-6 24 0t24 0 24 0 24 0 24 0V64H-48z" />
+          {/* Two waves of different lengths, so they never look like the same one twice. */}
+          <path className="arch-far" d="M-64 0q16-5 32 0t32 0 32 0 32 0V64H-64z" />
+          <path className="arch-near" d="M-48 3q12-5 24 0t24 0 24 0 24 0V64H-48z" />
         </g>
       </g>
+      <path className="arch-edge" d={SHAPE} />
     </svg>
   )
 }

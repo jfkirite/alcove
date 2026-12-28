@@ -9,6 +9,7 @@ import type { Run } from './agent.ts'
 import { settings, VERSION } from './config.ts'
 import type { Part } from './db.ts'
 import { imageDataUrl } from './media.ts'
+import { LIMIT } from './spending.ts'
 import { TOOLS } from './tools.ts'
 
 export type ToolPart = Extract<Part, { type: 'tool' }>
@@ -220,7 +221,7 @@ export async function acp(run: Run, o: AcpProgram, prompt: string) {
     for (const [k, v] of Object.entries(u)) if (v !== null && v !== undefined) info[k] = v // left out means unchanged
     const title = String(info.title ?? info.kind ?? 'tool').slice(0, 120),
       // With the exact name of a tool of this app, it would be shown and trusted as that tool.
-      name = Object.hasOwn(TOOLS, title) ? `${o.name}: ${title}` : title,
+      name = Object.hasOwn(TOOLS, title) || title === LIMIT ? `${o.name}: ${title}` : title,
       args = asArgs(info.rawInput)
     if (known) {
       known.info = info
@@ -228,7 +229,8 @@ export async function acp(run: Run, o: AcpProgram, prompt: string) {
       return known
     }
     out.cut()
-    const part = run.add<ToolPart>({ type: 'tool', id: randomUUID(), name, args, state: 'running' })
+    const does = typeof info.kind === 'string' ? { does: info.kind } : {}
+    const part = run.add<ToolPart>({ type: 'tool', id: randomUUID(), name, args, state: 'running', ...does })
     calls.set(id, { info, part })
     return calls.get(id)!
   }

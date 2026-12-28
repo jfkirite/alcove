@@ -1,0 +1,653 @@
+/* Tide: water behind the prompt box, in the arch, and over a picture that is being made. */
+@scope (:root[data-look='tide']) {
+  /* Start page -------------------------------------------------------------------- */
+  .home-inner {
+    padding-top: max(16px, 11vh);
+  }
+  .ideas li {
+    width: fit-content;
+    max-width: 100%;
+    animation: appear 0.5s backwards;
+  }
+  .ideas li:nth-child(2) {
+    animation-delay: 0.07s;
+  }
+  .ideas li:nth-child(3) {
+    animation-delay: 0.14s;
+  }
+
+  /* Pebbles: pale while dry, deep and dark once the water is over them. */
+  .modes button {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--pebble);
+    isolation: isolate;
+    transition: transform 0.25s var(--float);
+  }
+  @media (min-width: 601px) {
+    .modes button {
+      padding: 0 16px;
+    }
+  }
+  .modes button[aria-checked='true'] {
+    /* Its own colour waits until the water has risen. */
+    transition:
+      transform 0.25s var(--float),
+      background-color 0s 0.4s,
+      color 0s 0.12s;
+  }
+  .composer.busy .prompt {
+    animation: tide-dip 0.7s var(--tide);
+  }
+  /* Fills as soon as there is something to send. */
+  .send {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    transition:
+      transform 0.25s var(--float),
+      background-color 0s 0.4s;
+  }
+  .send:disabled {
+    transition: none;
+  }
+  .send:disabled::before {
+    transform: scaleY(0);
+  }
+  /* In a chat these lie in the water, so they bring their own ground. */
+  .dock .composer > .note {
+    width: fit-content;
+    margin: 8px 0 0 6px;
+    padding: 3px 12px;
+    border-radius: 12px;
+    background: var(--surface);
+  }
+
+  /* A dark, smooth stone. Water rises in it under the pointer. */
+  .button {
+    transition: transform 0.25s var(--float);
+  }
+  .button.solid,
+  .copied {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .button.solid:hover:not(:disabled) {
+    background: var(--ink);
+  }
+  .button.solid::before,
+  .copied::before,
+  .send::before,
+  .modes button::before {
+    position: absolute;
+    z-index: -1;
+    inset: -1px;
+    background: var(--accent);
+    content: '';
+    transform: scaleY(0);
+    transform-origin: bottom;
+    transition: transform 0.5s var(--tide);
+  }
+  /* Water comes in over what was just copied, and goes out again once that has been read. */
+  .copied {
+    color: var(--ink) !important; /* readable in the water, also when it is not pointed at */
+  }
+  .copied::before {
+    background: light-dark(var(--water), var(--low)); /* by night the bright surface would hide the light word */
+    animation: tide-over 1.6s var(--tide);
+  }
+  .button.solid:hover:not(:disabled)::before,
+  .send:not(:disabled)::before,
+  .modes button[aria-checked='true']::before {
+    transform: none;
+  }
+  /* Pressed down into the water a little. */
+  :is(.button, .pill, .send, .modes button, .icon-button):active:not(:disabled) {
+    transform: translateY(1.5px);
+  }
+
+  /* Conversation ------------------------------------------------------------------ */
+  .asked {
+    border-radius: var(--pebble);
+    background: var(--water-far);
+  }
+  .change {
+    border-radius: var(--pebble);
+    background: var(--water-far);
+    animation: tide-surface 0.3s var(--float);
+  }
+  .versions {
+    border-radius: 13px 15px 12px 16px;
+  }
+  /* It floats up from where it was written. */
+  .asked.sent {
+    animation: tide-surface 0.75s var(--float) backwards;
+    --from: 90px;
+  }
+  /* A picture that fills with water says it already. */
+  .answered:has(.basin, .reveal) .working {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .tool.waiting {
+    --water: var(--image-water);
+    --low: var(--image-low);
+  }
+
+  /* Controls ------------------------------------------------------------------------ */
+  .switch input::after {
+    transition: transform 0.35s var(--float);
+  }
+  progress:indeterminate {
+    animation: pulse 1.4s infinite alternate;
+  }
+  .popup {
+    animation: tide-surface 0.22s var(--float);
+  }
+  .dialog {
+    border-radius: 22px;
+    animation: tide-surface 0.42s var(--float);
+    --from: 28px;
+  }
+  .dialog::backdrop,
+  .backdrop {
+    background: light-dark(#0c232d8c, #040b0fb8);
+    animation: appear 0.3s;
+  }
+  .files {
+    animation: tide-slide 0.45s var(--tide);
+  }
+  @media (max-width: 860px) {
+    .sidebar {
+      animation: tide-slide 0.4s var(--tide);
+      --from: -60px;
+    }
+  }
+
+  /* The arch in the corner holds two waves of different lengths, so they never look like the same one twice. */
+  .arch-edge {
+    stroke-width: 2.5;
+  }
+  .arch-fill {
+    transition: transform 1.8s var(--tide);
+  }
+  .arch-far {
+    display: inline;
+    fill: var(--water);
+  }
+  .arch-near {
+    fill: color-mix(in oklab, var(--accent) 45%, var(--water));
+  }
+  .arch.mark .arch-near {
+    fill: var(--accent);
+  }
+  [data-mode='idle'] .arch-near {
+    fill: light-dark(#6d96a8, #5d8799);
+  }
+  .arch.busy .arch-fill .arch-near {
+    animation: wave 5s steps(75) infinite;
+  }
+  .arch.busy .arch-fill .arch-far {
+    animation: tide-far 8s steps(120) infinite;
+  }
+  /* The sign again, as small as a letter. Full when something is done, and coming and going while it works. */
+  .dot {
+    position: relative;
+    height: 12px;
+    overflow: hidden;
+    border-radius: 5px 5px 1.5px 1.5px;
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .dot::before {
+    position: absolute;
+    inset: 0;
+    background: var(--accent);
+    content: '';
+  }
+  .dot.live {
+    animation: none;
+  }
+  .dot.live::before {
+    transform: translateY(45%);
+    animation: tide-ebb 1.7s steps(8) infinite alternate; /* smooth enough for its size, and an eighth of the drawing */
+  }
+  /* Nothing here yet: the alcove at low tide. */
+  .empty::before,
+  .files-body > .note::before {
+    display: block;
+    width: 60px;
+    height: 78px;
+    margin-bottom: 14px;
+    border: 3px solid var(--stone);
+    border-bottom: 0;
+    border-radius: 30px 30px 0 0;
+    background:
+      radial-gradient(circle at 60% 40%, var(--disc) 6.5px, transparent 7px),
+      linear-gradient(to top, var(--water) 17px, var(--glint) 0 18.5px, var(--dawn) 0);
+    content: '';
+  }
+
+  /* The bay behind the prompt box ---------------------------------------------- */
+  .bay {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    container-type: inline-size;
+  }
+  /* First light above the water, only on the start page. */
+  .bay-sky {
+    position: absolute;
+    inset: auto 0 0;
+    height: 50%;
+    background: linear-gradient(transparent, color-mix(in oklab, var(--dawn) 45%, transparent) 45%, var(--dawn) 82%);
+    transition: opacity 0.9s;
+  }
+  .gate {
+    position: absolute;
+    bottom: calc(var(--shore, 120px) - 38px);
+    left: calc(50% + min(var(--column) / 2, 50% - 16px) - 214px);
+    width: 186px;
+    overflow: visible;
+    transition: opacity 0.5s;
+  }
+  .bay:not([data-place='home'], [data-place='setup']) :is(.bay-sky, .gate, .mirror) {
+    opacity: 0;
+  }
+  .disc {
+    fill: var(--disc);
+  }
+
+  .water {
+    position: absolute;
+    inset: auto 0 0;
+    height: 420px;
+    transform: translateY(100%);
+    transition: transform 1.7s var(--tide);
+  }
+  .water[data-way='down'] {
+    transition-duration: 3.4s;
+  }
+  .water > * {
+    position: absolute;
+  }
+  .water canvas {
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 68px;
+  }
+  .water-body,
+  .water-deep {
+    inset: 67px 0 0;
+  }
+  .water-body,
+  .water-dye {
+    background: linear-gradient(var(--water), var(--low) 150px);
+  }
+  .water-dye {
+    inset: 67px auto 0 0;
+    width: 200px;
+    mask: linear-gradient(90deg, transparent, #000 20% 80%, transparent);
+    opacity: 0;
+  }
+  /* Low swells further down, where the bay is wide enough to show them. */
+  .water-deep {
+    background: var(--glint);
+    mask: var(--glints) 0 0 / 760px 190px;
+    opacity: 0.3;
+  }
+  .mirror {
+    top: 38px;
+    left: calc(50% + min(var(--column) / 2, 50% - 16px) - 214px);
+    width: 186px;
+    overflow: visible;
+    transition: opacity 0.5s;
+  }
+  .sway {
+    opacity: 0.4;
+    transform: translateX(-3px);
+  }
+  .sway + .sway {
+    transform: translateX(3px);
+  }
+  .light-path {
+    fill: var(--disc);
+    opacity: 0.85;
+  }
+  /* The arch needs room beside the words. How much there is also depends on the panels that are open. */
+  @container (max-width: 720px) {
+    .gate,
+    .mirror {
+      display: none;
+    }
+  }
+  @media (max-height: 720px) {
+    .gate,
+    .mirror {
+      display: none;
+    }
+  }
+
+  /* A picture that is being made ------------------------------------------------ */
+  .basin,
+  .reveal {
+    position: relative;
+    max-width: 100%;
+    overflow: hidden;
+    border-radius: 14px;
+  }
+  .basin {
+    flex: none;
+    background: linear-gradient(var(--sunk), var(--dawn));
+  }
+  .basin-water {
+    position: absolute;
+    inset: 0;
+    transition: transform 1.8s var(--tide);
+  }
+  /* Cut to the shape of water, with a wave along the top. It is wider than what it stands in, so it can drift. */
+  .basin-water::before,
+  .basin-water::after,
+  .basin-water i::before,
+  .browser-view::before,
+  .browser-view::after,
+  .tool.waiting > .tool-body::before,
+  .tool.waiting > .tool-body::after {
+    position: absolute;
+    inset: -20px -520px -60px 0;
+    background: var(--water);
+    content: '';
+    mask:
+      var(--wave) repeat-x 0 0 / 520px 20px,
+      linear-gradient(#000 0 0) no-repeat 0 17px / 100% 100%;
+  }
+  .basin-water::after {
+    background: linear-gradient(var(--water), var(--low) 300px);
+  }
+  /* The light on its edge */
+  .basin-water i::before {
+    background: var(--glint);
+    transform: translateY(-1.5px);
+  }
+  .basin-water::before {
+    background: var(--water-mid);
+    transform: translate(-190px, -11px);
+  }
+  /* The light that pulls the tide. When the water reaches it, the picture is there. */
+  .basin::before {
+    position: absolute;
+    top: 11%;
+    right: 14%;
+    width: 9%;
+    border-radius: 50%;
+    aspect-ratio: 1;
+    background: var(--disc);
+    content: '';
+  }
+  /* Its path on the water, and light on the swells */
+  .basin svg {
+    position: absolute;
+    z-index: 1;
+    top: 26px;
+    right: 9%;
+    width: 19%;
+  }
+  .basin-water i::after {
+    position: absolute;
+    z-index: 1;
+    inset: 24px 0 0;
+    background: var(--glint);
+    content: '';
+    mask: var(--glints) 0 0 / 760px 190px;
+    opacity: 0.3;
+  }
+  .basin b {
+    position: absolute;
+    z-index: 1;
+    bottom: calc(100% + 26px);
+    left: 26px;
+    color: var(--ink);
+    font: 500 40px/1 var(--font-read);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+  /* Near the top there is no room above the water, so it floats on it. */
+  .basin b.below {
+    top: 34px;
+    bottom: auto;
+    left: 18px;
+    padding: 8px 14px;
+    border-radius: var(--pebble);
+    background: var(--surface);
+  }
+  /* A tide gauge: a mark for every tenth, a longer one for the half. */
+  .gauge {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 14px;
+    background:
+      linear-gradient(to top, transparent calc(50% - 1px), var(--ink) 0 50%, transparent 0),
+      repeating-linear-gradient(to top, transparent 0 calc(10% - 1px), var(--ink) calc(10% - 1px) 10%) no-repeat 100%
+        0 / 7px 100%;
+    opacity: 0.45;
+  }
+  /* The water runs out and leaves the picture on the shore. */
+  .reveal {
+    width: fit-content;
+  }
+  .reveal .basin-water {
+    transform: translateY(-2%);
+  }
+  .reveal.there .basin-water {
+    transform: translateY(calc(100% + 90px));
+    transition-duration: 3s;
+  }
+  .reveal.there .basin-water::before {
+    transform: translate(-60px, -56px);
+    transition: transform 2.4s var(--tide);
+  }
+
+  /* The browser: the sea seen from the alcove. It comes in while a page opens, and stays away from one that can't. ---- */
+  .browser-view {
+    position: relative;
+    width: 116px;
+    height: 146px;
+    margin-bottom: 12px;
+    overflow: hidden;
+    border: solid var(--stone);
+    border-width: 6px 6px 0;
+    border-radius: 58px 58px 0 0;
+    background:
+      radial-gradient(circle at 62% 38%, var(--disc) 9px, transparent 9.5px),
+      linear-gradient(var(--gate-sky), var(--dawn));
+    --level: 88px;
+  }
+  .browser-view::before,
+  .browser-view::after {
+    transform: translateY(var(--level));
+    transition: transform 1.4s var(--tide);
+  }
+  .browser-view::before {
+    margin: -9px 0 0 -90px;
+    background: var(--water-mid);
+  }
+  .browser-view::after {
+    background: linear-gradient(var(--glint) 0 13px, var(--water) 13px, var(--low) 130px);
+  }
+  .browser-view[data-state='opening']::before,
+  .browser-view[data-state='opening']::after {
+    animation: tide-in 2.6s steps(52) infinite alternate;
+  }
+  .browser-view[data-state='problem'] {
+    --level: 124px;
+  }
+  /* The page belongs to the AI or to a question now, so the strip above it is under water. */
+  .browser-line[data-mode] {
+    background: var(--water-far);
+  }
+
+  /* A step that needs a yes stands in still water. It laps a few times, then waits as quietly as the rest. */
+  .tool.waiting > .tool-body {
+    position: relative;
+    isolation: isolate;
+    padding-bottom: 16px;
+  }
+  .tool.waiting > .tool-body::before,
+  .tool.waiting > .tool-body::after {
+    z-index: -1;
+    inset: auto -520px -8px 0;
+    height: 94px;
+    background: linear-gradient(var(--water), var(--low) 120px);
+    animation: tide-lap 7s ease-in-out 3 alternate;
+  }
+  .tool.waiting > .tool-body::before {
+    height: 95.5px;
+    background: var(--glint);
+  }
+  .tool.waiting .tool-actions {
+    padding-top: 26px;
+  }
+  .tool.waiting .tool-actions ~ .error {
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: var(--surface);
+  }
+
+  /* The number stands in the picture, so the bar and its number are only read out. */
+  .tool-making {
+    padding: 0 16px 6px;
+  }
+  .tool-making + .tool-progress :is(progress, .percent) {
+    position: absolute;
+    opacity: 0;
+  }
+  .tool-making + .tool-progress progress {
+    width: 1px;
+    min-width: 0;
+  }
+
+  /* The sea of each choice of effects, with a taste of it under the pointer. */
+  .sea {
+    display: block;
+    width: 60px;
+  }
+  .sea-sky {
+    fill: var(--dawn);
+  }
+  .sea-far {
+    fill: var(--low);
+    opacity: 0.55;
+  }
+  .sea-near {
+    fill: var(--water);
+    stroke: var(--glint);
+  }
+  [data-taste='full']:hover .sea-near {
+    animation: tide-drift 3s linear infinite;
+  }
+  [data-taste='calm']:hover .sea-near {
+    animation: tide-drift 9s linear infinite;
+  }
+
+  /* The first start: the same bay, and the buttons float in it as the prompt box does ----------- */
+  .wizard footer {
+    border: 1.5px solid var(--accent);
+    border-radius: 24px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .wizard-page > :not(header) {
+    animation: appear 0.5s backwards;
+  }
+  [data-place='setup'] :is(.gate, .mirror) {
+    right: calc((100% - 688px) / 2 - 93px);
+    left: auto;
+  }
+  @media (max-width: 1160px) {
+    [data-place='setup'] :is(.gate, .mirror) {
+      display: none;
+    }
+  }
+
+  /* Calm: things still appear, but nothing floats or drains. */
+  :scope[data-effects='calm'] {
+    --float: ease-out;
+  }
+  :scope:is([data-effects='calm'], [data-effects='off']) .copied::before {
+    animation: appear 0.3s;
+    transform: none;
+  }
+  :scope[data-effects='calm'] .reveal.there .basin-water {
+    opacity: 0;
+    transform: none;
+    transition: opacity 0.6s;
+  }
+  /* Nothing goes round and round while the graphics card is needed elsewhere, or while it waits for an answer. */
+  :scope:is([data-making], [data-waiting]) .dot.live::before,
+  :scope:is([data-making], [data-waiting]) .arch.busy .arch-fill path,
+  :scope[data-effects='calm'] .arch.busy .arch-fill path,
+  :scope:is([data-making], [data-effects='calm']) .browser-view[data-state]::before,
+  :scope:is([data-making], [data-effects='calm']) .browser-view[data-state]::after {
+    animation: none;
+  }
+  :scope[data-effects='off'] .reveal > .basin-water {
+    display: none;
+  }
+}
+
+/* How things arrive ------------------------------------------------------------- */
+@keyframes tide-surface {
+  from {
+    opacity: 0;
+    transform: translateY(var(--from, 10px));
+  }
+}
+@keyframes tide-slide {
+  from {
+    opacity: 0;
+    transform: translateX(var(--from, 40px));
+  }
+}
+@keyframes tide-lap {
+  to {
+    transform: translate(-150px, 5px);
+  }
+}
+@keyframes tide-drift {
+  to {
+    transform: translateX(40px);
+  }
+}
+/* Water that comes and goes, for something that is working. */
+@keyframes tide-ebb {
+  from {
+    transform: translateY(78%);
+  }
+  to {
+    transform: translateY(12%);
+  }
+}
+@keyframes tide-in {
+  to {
+    transform: translate(-40px, 30px);
+  }
+}
+@keyframes tide-over {
+  25%,
+  70% {
+    transform: none;
+  }
+}
+@keyframes tide-far {
+  to {
+    transform: translateX(64px);
+  }
+}
+@keyframes tide-dip {
+  35% {
+    transform: translateY(4px);
+  }
+}

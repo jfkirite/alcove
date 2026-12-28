@@ -1,19 +1,21 @@
 // The first start, step by step: where things go, what to install, a real try of it, and shortcuts.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { setupState } from '../../../server/setup.ts'
-import { api, gb, type State } from '../api.ts'
+import { api, gb, MODES, type Mode, type State } from '../api.ts'
 import { Arch } from '../components/Arch.tsx'
 import { Button, Switch } from '../components/controls.tsx'
 import { Icon } from '../components/Icon.tsx'
 import { FolderPicker } from '../FolderPicker.tsx'
 import { usePolling } from '../hooks.ts'
+import { useLook } from '../looks/index.ts'
+import type { Effects } from '../looks/look.tsx'
 import { ErrorText, useAction } from './page.tsx'
 import { JobItem, Missing } from './Setup.tsx'
 
 type Info = Awaited<ReturnType<typeof setupState>>
 type Feature = Info['features'][number]['id']
 const STEPS = ['Welcome', 'Where it goes', 'What you want', 'Download', 'Finish']
-const MODE: Record<Feature, string> = { chat: 'chat', code: 'code', image: 'image', video: 'video' }
+const MODE: Record<Feature, Mode> = { chat: 'chat', code: 'code', image: 'image', video: 'video' }
 
 /** Everything the picked features need, each thing once. */
 function neededBy(info: Info, picked: Feature[]) {
@@ -36,7 +38,15 @@ const short = (info: Info, picked: Feature[]) => {
   return n > 0 && info.place.freeGb < n * 1.1 + 10
 }
 
-export function Wizard({ state, reload }: { state: State; reload: () => void }) {
+type WizardProps = {
+  state: State
+  reload: () => void
+  /** The first picture is being made, so the graphics card has no time to spare. */
+  making: boolean
+  effects: Effects
+}
+export function Wizard({ state, reload, making, effects }: WizardProps) {
+  const look = useLook()
   const { error, run } = useAction()
   const [info, setInfo] = useState<Info | null>(null)
   const saved = state.settings.features.split(',').filter(Boolean) as Feature[]
@@ -164,8 +174,22 @@ export function Wizard({ state, reload }: { state: State; reload: () => void }) 
     },
   ]
   const page = pages[step]
+  // The five steps have the colours of the five kinds of work.
+  const mode = MODES[step].id
+  const wide = look.reach === 'window'
+  const scenery = (
+    <look.Scenery
+      mode={mode}
+      place="setup"
+      phase={step === 3 && !tried ? 'working' : 'rest'}
+      making={making}
+      share={step < 3 ? step * 0.2 : step > 3 || ready ? 1 : 0.4 + (0.6 * done) / (total || 1)}
+      effects={effects}
+    />
+  )
   return (
-    <div className="wizard">
+    <div className="wizard" data-mode={mode}>
+      {wide && scenery}
       <aside className="wizard-rail">
         <Arch
           level={step < 3 ? step * 0.06 : step > 3 || ready ? 1 : done / total}
@@ -182,12 +206,14 @@ export function Wizard({ state, reload }: { state: State; reload: () => void }) 
         </ol>
       </aside>
       <main className="wizard-main">
+        {!wide && scenery}
         <div className="wizard-page">
           <header>
             <h1 ref={heading} tabIndex={-1}>
               {page.title}
             </h1>
             <p className="page-lead">{page.lead}</p>
+            <look.Trim />
           </header>
           {page.body}
           <ErrorText text={error} />
@@ -204,6 +230,7 @@ export function Wizard({ state, reload }: { state: State; reload: () => void }) 
               </Button>
             )}
             {page.next}
+            <look.Edge />
           </footer>
         )}
       </main>
@@ -355,7 +382,7 @@ type CardProps = {
   on: boolean
   radio?: boolean
   disabled?: boolean
-  mode?: string
+  mode?: Mode
   icon: Parameters<typeof Icon>[0]['name']
   title: string
   note: string
@@ -364,6 +391,7 @@ type CardProps = {
 }
 /** A large choice with a note. Several can be picked, or one when it is a radio. */
 function Card({ on, radio, disabled, mode, icon, title, note, end, onClick }: CardProps) {
+  const look = useLook()
   return (
     <button
       type="button"
@@ -376,6 +404,7 @@ function Card({ on, radio, disabled, mode, icon, title, note, end, onClick }: Ca
       onClick={onClick}
     >
       <span className={`tick ${radio ? 'round' : ''}`}>{on && <Icon name="check" size={14} />}</span>
+      {mode && <look.Work mode={mode} on={on} />}
       <Icon name={icon} />
       <span className="item-text">
         <b>{title}</b>

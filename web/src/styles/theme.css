@@ -1,0 +1,91 @@
+/* Choosing a look, and how much moves: three cards with a small picture each. */
+.tastes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.taste {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 10px 10px 12px;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-large);
+}
+.taste:hover {
+  background: var(--hover);
+}
+.taste[aria-checked='true'] {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.taste-picture {
+  display: block;
+  margin-bottom: 8px;
+}
+.taste > :is(b, .note) {
+  padding-inline: 2px;
+}
+.tastes.small .taste:has(.taste-picture > *) {
+  grid-template-columns: 60px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  column-gap: 14px;
+}
+.tastes.small .taste-picture {
+  grid-row: 1 / 3;
+  margin: 0;
+}
+.tastes.small .taste-picture:empty {
+  display: none;
+}
+.tastes.small b {
+  padding-top: 8px;
+}
+
+/* Each look draws its own small start page, in its own colours. It moves once, and again under the pointer. */
+.preview {
+  width: 100%;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px var(--line); /* some have nearly the colour of the page around them */
+  fill: none;
+  :is(.title, .lines, .glints) {
+    stroke-linecap: round;
+  }
+  .title {
+    stroke-width: 6px;
+  }
+  .lines {
+    stroke-width: 2.5px;
+  }
+  .glints {
+    stroke-width: 1.5px;
+  }
+}
+.taste:is(:hover, :focus-visible) .preview * {
+  animation-iteration-count: infinite;
+}
+:root:is([data-making], [data-effects='calm']) .preview * {
+  animation: none;
+}
+@media (max-width: 600px) {
+  .tastes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .tastes:not(.small) .taste {
+    grid-template-columns: 116px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 14px;
+  }
+  .tastes:not(.small) .taste-picture {
+    grid-row: 1 / 3;
+    margin: 0;
+  }
+}
+
+/* The fade from one look to the next lies over the whole window and takes the clicks, so it is short. */
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.1s;
+}

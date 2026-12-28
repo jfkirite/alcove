@@ -1,0 +1,65 @@
+.tide-preview {
+  --water: light-dark(#a6d0ea, #2e6d9b);
+  .sky {
+    stop-color: light-dark(#eef3f3, #12232c);
+  }
+  .dawn {
+    stop-color: light-dark(#f7ddd5, #17384b);
+  }
+  .stone {
+    fill: light-dark(#c3cfd1, #29434f);
+  }
+  .way {
+    fill: light-dark(#fadcd1, #12344a);
+  }
+  .moon {
+    fill: light-dark(#fffdf7, #f3e6c4);
+  }
+  .far {
+    fill: light-dark(#c4dfee, #1d4568);
+  }
+  .near {
+    fill: var(--water);
+    stroke: light-dark(#fff, #e9dfc1);
+  }
+  .glints {
+    stroke: light-dark(#fff, #e9dfc1);
+    opacity: 0.6;
+  }
+  .side {
+    fill: light-dark(#dfe7e8, #0c1a22);
+  }
+  .title {
+    stroke: light-dark(#13252c, #e5eeef);
+  }
+  .lines {
+    stroke: light-dark(#93a5ab, #54707c);
+  }
+  .on {
+    fill: light-dark(#1b5a94, #8abdf0);
+  }
+  .box {
+    fill: light-dark(#fcfdfc, #1a2f39);
+    stroke: light-dark(#1b5a94, #8abdf0);
+  }
+  .tide {
+    animation: tide-in 9s ease-in-out;
+  }
+  .near {
+    animation: tide-by 6s linear 2;
+  }
+  .far {
+    animation: tide-by 11s linear 1;
+  }
+}
+@keyframes tide-in {
+  45%,
+  60% {
+    transform: translateY(-9px);
+  }
+}
+@keyframes tide-by {
+  to {
+    transform: translateX(40px);
+  }
+}

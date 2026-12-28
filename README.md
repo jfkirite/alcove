@@ -14,7 +14,9 @@ This is an early version, so you may find mistakes in it.
 
 ### 💬 Chat
 
-Click **Chat** and ask anything. Get ideas, explanations, or help with writing. You can also add a picture and ask what is in it, or say "Open Steam" to start a program. Alcove asks you before it opens anything.
+Click **Chat** and ask anything. Get ideas, explanations, or help with writing. Alcove can also look things up on the internet, tell you the weather, and make a picture when you ask for one.
+
+You can add a picture and ask what is in it, or say "Open Steam" to start a program. Alcove asks you before it opens anything.
 
 ![A chat with Alcove](docs/chat.png)
 
@@ -50,6 +52,12 @@ Click **Code** and say what you need, such as a small web page. You can try it r
 Click **Agent** for a bigger job with many steps, such as "Compare three note apps and save a summary". An agent is an AI that doesn't only answer, but also does things. Before it changes anything in a folder you opened, it asks you first.
 
 ![Alcove asks before it does something. You can allow it or say no](docs/ask.png)
+
+### 🌐 Browser
+
+Alcove has its own browser, right beside the chat. When the AI needs a website, the page opens there and you can watch. You can click and type in it at any time. If a website wants you to sign in, the AI waits and you do it yourself.
+
+![The AI reads the page of a bakery, which is open beside the chat. The bakery is a made-up example](docs/browser.png)
 
 ### 🔌 Connect other apps
 
@@ -112,13 +120,20 @@ Yes. There is nothing to pay.
 You use it in the same way. The difference is that it runs on your own computer, so it is smaller and makes more mistakes. Check important answers somewhere else.
 
 **Is it private?**
-Your chats, pictures and videos stay on your computer. Two things can go out, and only if you use them: your search words when Alcove searches the web, and your chat when you connect Alcove to another company's AI. If you also turn on **Full access**, that chat can contain any file on your computer, and a tricked AI could send your private files to someone on the internet.
+Your chats, pictures and videos stay on your computer. Some things can go out, and only if you use them: your search words (to Wikipedia, and for questions about programming to a few other sites), the name of the place when you ask about the weather (to Open-Meteo), what is typed on websites, and your chat when you connect Alcove to another company's AI. If you also turn on **Full access**, that chat can contain any file on your computer, and a tricked AI could send your private files to someone on the internet.
 
 **Can I use ChatGPT, Claude or Gemini in Alcove?**
-Yes, if you have a key from that company. Open **Models** and look for **Models from other services**. A normal ChatGPT, Claude or Gemini plan does not include such a key. You make it on the company's website, and you usually pay for what you use.
+Yes, if you have a key from that company. Open **Models** and look for **Models from other services**. A normal ChatGPT, Claude or Gemini plan does not include such a key. You make it on the company's website, and you usually pay for what you use. Under **Models** you can set a limit for each month. Alcove then stops and asks you before it goes over it.
+
+**Can I change how it looks?**
+Yes. Open **Settings** and find **Theme**. There are three looks: **Tide**, a quiet bay, **Lantern**, frosted glass with light behind it, and **Rooms**, a sunny house where each kind of work has its own door. You can also choose light or dark, and how much moves on the screen.
+
+| Tide | Lantern | Rooms |
+|---|---|---|
+| ![Tide: a quiet bay with an arch by the water](docs/look-tide.jpg) | ![Lantern: frosted glass with soft light behind it](docs/look-lantern.jpg) | ![Rooms: a sunny house with five colored doors](docs/look-rooms.jpg) |
 
 **Do I need the internet?**
-Yes, to install it and when it searches the web. The rest works without it.
+Yes, to install it, and when it searches the web or looks up the weather. The rest works without it.
 
 **Does it need my password?**
 No, you can start without it. Some systems, such as Ubuntu, only let the AI run programs after you allow it once. Your system then asks for your password in its own window, and Alcove never sees it. You can skip this and do it later under **Setup**.
@@ -144,6 +159,12 @@ You can chat in many languages. The buttons are in English.
 **Is it OK for children?**
 No, it is for adults. The AI in Alcove is "uncensored". That means it almost never refuses a question, and some answers can be unpleasant or wrong. You are responsible for what you make with it.
 
+**Can I take back what it did?**
+Changes to files, yes. Click **Undo** below the answer, and the files are as they were before. If you changed a file yourself since then, Alcove asks you first. Some things can't be undone, such as changes to the system and what was sent to other apps.
+
+**Can I see everything it did?**
+Yes. Open **Activity** on the left. It lists the files it changed, the commands it ran, the apps it opened and the web pages it read.
+
 **Can it break something on my computer?**
 Alcove limits what the AI can do. It only works in the folders you open for it, it asks before it changes them, and it never types your passwords.
 
@@ -160,6 +181,9 @@ When you close the window, Alcove stays ready as a small icon near the clock. To
 
 **How do I get a newer version?**
 Download it from this page again and open it in the same way. If Alcove is still open, it asks you to close it first. Your chats and pictures stay.
+
+**How do I get room back on my drive?**
+Open **Models** and press the bin beside a model you don't need. Alcove first tells you how much room this frees and what stops working without it. You can download the model again later.
 
 **How do I remove it?**
 1. Right-click the icon near the clock and choose **Quit Alcove**.

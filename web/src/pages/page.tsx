@@ -1,15 +1,18 @@
 // The frame shared by all pages.
 import { useCallback, useState, type ReactNode } from 'react'
+import { useLook } from '../looks/index.ts'
 
 export function Page({ title, lead, children }: { title: string; lead: string; children?: ReactNode }) {
+  const look = useLook()
   return (
     <div className="page">
       <div className="page-inner">
         <header>
           <h1>{title}</h1>
           <p className="page-lead">{lead}</p>
+          <look.Trim />
         </header>
-        {children}
+        {children && <div className="sheet">{children}</div>}
       </div>
     </div>
   )

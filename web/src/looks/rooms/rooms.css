@@ -1,0 +1,699 @@
+/* Rooms: doors, tiles, and the light that falls on the wall. What moves is in motion.css. */
+@scope (:root[data-look='rooms']) {
+  /* Start page ------------------------------------------------------------------------ */
+  .app {
+    overflow: clip;
+  }
+  .main {
+    overflow: clip;
+  }
+  .home {
+    overflow: hidden auto;
+  }
+  /* The wall goes on behind the buttons at the top, so the light is not cut off there. */
+  .toolbar {
+    position: relative;
+    z-index: 1;
+  }
+  .toolbar + .home {
+    margin-top: -60px;
+  }
+  .home-inner {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    padding-top: 24px;
+    padding-bottom: 0;
+    overflow-y: clip; /* the floor goes on below, but nobody has to scroll there */
+  }
+  .toolbar + .home .home-inner {
+    padding-top: calc(60px + clamp(4px, 4vh, 48px));
+  }
+  .home h1 {
+    font: 600 clamp(34px, 5vw, 56px)/1.08 var(--font-read);
+    letter-spacing: -0.03em;
+  }
+  .lead {
+    margin: 8px 0 26px;
+  }
+  .ideas {
+    position: relative;
+    flex: 1;
+    align-content: start;
+    margin-top: 0;
+    padding: 24px 0 32px;
+  }
+
+  /* Prompt box: a step. You write on its top, and its front is tiled like the room. ------ */
+  .modes {
+    margin-bottom: 0;
+  }
+  .modes button {
+    border-radius: 17px 17px 0 0;
+  }
+  @media (min-width: 601px) {
+    .modes button {
+      padding: 0 18px;
+    }
+  }
+  .modes button[aria-checked='true'] {
+    background: var(--paint);
+    color: var(--on-paint);
+  }
+  .prompt {
+    padding: 14px 14px 33px;
+    border: 0;
+    border-top: 4px solid var(--paint);
+    border-radius: 0;
+  }
+  @media (max-width: 600px) {
+    .prompt {
+      padding: 12px 12px 34px;
+    }
+  }
+  .send {
+    height: 42px;
+    border-radius: 20px 20px 3px 3px;
+    background: var(--paint);
+    color: var(--on-paint);
+  }
+
+  /* Conversation ------------------------------------------------------------------------- */
+  .dock {
+    position: relative;
+  }
+  .asked {
+    border-radius: 18px 18px 3px 18px;
+    background: var(--paint);
+    color: var(--on-paint);
+  }
+  .asked ::selection {
+    background: #fff5; /* the paint itself has the usual colour of a selection */
+  }
+  .asked ::highlight(found) {
+    background: #fffaf3; /* the usual see-through colour turns muddy on the paint */
+    color: #2d1820;
+  }
+  .change {
+    border: 0;
+    border-top: 4px solid var(--paint);
+    border-radius: 0;
+    box-shadow: var(--shadow);
+  }
+  .versions {
+    border-radius: var(--radius);
+  }
+  .tool-body pre {
+    border-radius: 3px;
+    background: var(--well);
+  }
+  /* Where the next word will be: a door left open. */
+  .prose:has(+ .working) > p:last-child::after {
+    display: inline-block;
+    width: 9px;
+    height: 14px;
+    margin-left: 5px;
+    border-radius: 5px 5px 0 0;
+    background: var(--paint);
+    vertical-align: -1px;
+    content: '';
+  }
+  .code-block {
+    border-radius: var(--radius-large);
+    background: light-dark(var(--surface), var(--sunk));
+  }
+  .sound {
+    border-radius: 26px 26px 8px 8px; /* its button is an arch, and stands in it as in a doorway */
+  }
+
+  /* Controls ----------------------------------------------------------------------------- */
+  .pill,
+  .option {
+    border-radius: var(--radius);
+  }
+  .popup {
+    border: 0;
+  }
+  .switch input {
+    border-radius: 12px 12px 4px 4px;
+  }
+  .switch input::after {
+    border-radius: 9px 9px 2px 2px;
+    transition: transform 0.2s var(--click);
+  }
+  .dialog {
+    border: 0;
+    border-radius: 28px 28px 4px 4px;
+    box-shadow: calc(var(--sun) * 9px) 9px 0 #0006;
+  }
+  .arch.busy .arch-fill path {
+    animation: wave 2.4s steps(36) infinite; /* 15 pictures a second are enough for water */
+  }
+
+  /* Sidebar and pages ---------------------------------------------------------------------- */
+  .sidebar {
+    padding-top: 14px;
+  }
+  /* Where you are is a niche in the wall, and the light falls into it as into everything else. */
+  .nav button[aria-current],
+  .side-item[aria-current],
+  .found > section[aria-current] {
+    background: var(--niche);
+    box-shadow: inset calc(var(--sun) * 3px) 3px 0 var(--shade);
+  }
+  .side-list.projects .side-item[aria-current]:not(:hover) {
+    box-shadow: none;
+  }
+  :is(.search, .browser .files-head) .input:not(:focus-visible) {
+    background: var(--niche);
+    box-shadow: inset calc(var(--sun) * 3px) 3px 0 var(--shade);
+  }
+  .browser .files-head .input:not(:focus-visible) {
+    background: var(--well);
+  }
+  .side-heading {
+    flex: none;
+  }
+  .page h1 {
+    font: 600 40px/1.12 var(--font-read);
+    letter-spacing: -0.025em;
+  }
+  .wizard h1 {
+    font: 600 38px/1.15 var(--font-read);
+    letter-spacing: -0.025em;
+  }
+
+  /* A room behind its door --------------------------------------------------- */
+  .room {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    border-radius: var(--round) var(--round) 0 0;
+    background: color-mix(in srgb, var(--paint) 78%, #1a0b12);
+    perspective: 420px;
+  }
+  .room > * {
+    position: absolute;
+  }
+  /* Light and in full colour, so an open door shines beside the closed ones. One row of tiles runs along its wall. */
+  .room-wall {
+    inset: 0 20% 31%;
+    background: color-mix(in srgb, var(--paint) 20%, #fff4e6);
+  }
+  .room-wall::after {
+    position: absolute;
+    inset: auto 0 0;
+    border-top: 2px solid #fff4e6;
+    background: var(--tiles) 0 0 / 66.7% auto var(--paint);
+    aspect-ratio: 3;
+    content: '';
+  }
+  .room svg {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .room-window {
+    fill: var(--sky);
+  }
+  .room-moon {
+    fill: #fff4e6;
+    transform: translateX(calc(var(--sun) * -5px));
+  }
+  .room-side {
+    fill: color-mix(in srgb, var(--paint) 46%, #fff4e6);
+  }
+  .room-floor {
+    fill: color-mix(in srgb, var(--paint) 58%, #1a0b12);
+  }
+  .room-beam {
+    fill: #fff4e6;
+    opacity: 0.3;
+    transform: skewX(calc(var(--sun) * -22deg));
+    transform-origin: 60px 120px;
+  }
+  /* The shadow of what stands there falls away from the sun. */
+  .room-shade {
+    opacity: 0.3;
+    transform: translate(calc(var(--sun) * 7px), 3px);
+  }
+  .room-shade * {
+    fill: #1a0b12;
+  }
+  .room-shade [stroke] {
+    fill: none;
+    stroke: #1a0b12;
+  }
+
+  .leaf {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 50%;
+    background: var(--paint);
+    transform-origin: left;
+  }
+  .leaf:last-child {
+    right: 0;
+    left: auto;
+    transform-origin: right;
+  }
+  /* The tiles of the room, carved into its door. */
+  .leaf::before {
+    position: absolute;
+    inset: 0;
+    background: var(--tiles) left bottom / 100% auto;
+    opacity: 0.2;
+    content: '';
+  }
+  .leaf:last-child::before {
+    background-position: right bottom;
+  }
+  .leaf::after {
+    position: absolute;
+    top: 54%;
+    right: 5px;
+    width: 3px;
+    height: 14%;
+    background: #fff4e6;
+    content: '';
+  }
+  .leaf:last-child::after {
+    right: auto;
+    left: 5px;
+  }
+  .leaf:first-of-type {
+    box-shadow: inset -1px 0 #1a0b1255;
+  }
+  .room.open .leaf {
+    transform: rotateY(74deg);
+  }
+  .room.open .leaf:last-child {
+    transform: rotateY(-74deg);
+  }
+
+  /* The doors of the start page. They stand on the prompt box, which is their step. */
+  .composer.start .modes {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0 clamp(8px, 2.4%, 18px);
+    align-items: end;
+  }
+  .composer.start .modes button {
+    display: grid;
+    height: auto;
+    padding: 0;
+    border-radius: var(--round) var(--round) 0 0;
+    background: none;
+  }
+  .composer.start .room {
+    width: 100%;
+    max-height: 25vh;
+    border: solid var(--trim);
+    border-width: 5px 5px 0;
+    aspect-ratio: 5 / 6.4;
+  }
+  .composer.start .modes span:last-child {
+    height: 34px;
+    font-weight: 600;
+    line-height: 34px;
+    text-align: center;
+  }
+  .composer.start .modes button[aria-checked='true'] span:last-child {
+    background: var(--paint);
+    color: var(--on-paint);
+  }
+
+  /* The door of each choice of effects: open, ajar or shut. */
+  .ajar .room {
+    width: 54px;
+    margin: 0 3px;
+    border: solid var(--trim);
+    border-width: 3px 3px 0;
+    aspect-ratio: 5 / 6.6;
+  }
+  .ajar[data-ajar='calm'] .leaf {
+    transform: rotateY(38deg);
+  }
+  .ajar[data-ajar='calm'] .leaf:last-child {
+    transform: rotateY(-38deg);
+  }
+
+  /* The door in front of a step that waits for a yes. */
+  .asks > .room {
+    width: 84px;
+    border: solid var(--trim);
+    border-width: 4px 4px 0;
+    aspect-ratio: 5 / 7;
+  }
+  .asks {
+    grid-template-columns: 84px minmax(0, 1fr);
+    gap: 22px;
+    align-items: end;
+  }
+  .asks > div {
+    display: grid;
+    gap: 10px;
+  }
+
+  /* The same door in small says how each step goes: shut while it waits or failed, ajar while it runs, open when done. */
+  .door {
+    position: relative;
+    flex: none;
+    width: 15px;
+    height: 20px;
+    overflow: hidden;
+    border: solid var(--accent);
+    border-width: 2px 2px 0;
+    border-radius: 8px 8px 0 0;
+    background: #fff4e6;
+    perspective: 30px;
+  }
+  .door::before {
+    position: absolute;
+    inset: 0;
+    background: var(--accent);
+    transform-origin: left;
+    content: '';
+  }
+  .running > .tool-head .door::before {
+    transform: rotateY(40deg);
+  }
+  .done > .tool-head .door::before {
+    transform: rotateY(68deg);
+  }
+
+  /* Tiles --------------------------------------------------------------------- */
+  /* The front of the step below the prompt box. Forty tiles, or twenty in a narrow window. */
+  .riser {
+    --share: 2.5%;
+    position: absolute;
+    inset: auto 0 0;
+    overflow: hidden;
+    aspect-ratio: 40;
+    background: var(--tiles) 0 0 / calc(var(--share) * 2) auto var(--paint);
+  }
+  .riser::after {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(#fff4e6, #fff4e6) no-repeat 0 0 / var(--share) 100%;
+    opacity: 0;
+    content: '';
+  }
+
+  .frieze {
+    display: grid;
+    grid-template-columns: repeat(30, 1fr);
+    margin-top: 26px;
+  }
+  /* One corner of a pattern file is one tile. The 1px keeps its neighbours from showing at the edges. */
+  .frieze i,
+  .turning i,
+  .mosaic i {
+    background: var(--tiles) 0 0 / calc(200% + 1px) calc(200% + 1px) var(--paint);
+  }
+  .frieze i {
+    aspect-ratio: 1;
+  }
+
+  /* Four tiles that keep turning into new patterns while the AI works. */
+  .turning {
+    display: grid;
+    grid-template-columns: repeat(2, 11px);
+  }
+  .turning i {
+    height: 11px;
+  }
+  .turning i:nth-child(2n) {
+    background-position-x: 100%;
+  }
+  .turning i:nth-child(n + 3) {
+    background-position-y: 100%;
+  }
+
+  /* A picture being made: bare wall that is tiled from the floor up. Thin lines mark where the tiles will be. */
+  .mosaic {
+    display: grid;
+    grid-template-columns: repeat(var(--across), 1fr);
+    background:
+      linear-gradient(90deg, var(--line) 1px, transparent 0) 0 0 / calc(100% / var(--across)) 100%,
+      linear-gradient(var(--line) 1px, transparent 0) 0 0 / 100% calc(100% / var(--rows)),
+      var(--sunk);
+  }
+  .mosaic i {
+    opacity: 0;
+    transform: rotate(-90deg) scale(0.6);
+  }
+  .mosaic i:nth-child(7n + 2),
+  .mosaic i:nth-child(11n) {
+    background-color: color-mix(in srgb, var(--paint) 78%, #1a0b12);
+  }
+  .mosaic i:nth-child(9n + 4) {
+    background-color: color-mix(in srgb, var(--paint) 72%, #fff4e6);
+  }
+  .mosaic i.laid {
+    opacity: 1;
+    transform: none;
+  }
+  /* The niche a picture hangs in, from its first tile on. It takes the whole width of its card, so the picture gets all the
+     room it has in other looks. */
+  .tool-making {
+    padding: 0 0 12px;
+  }
+  .media {
+    justify-items: stretch;
+  }
+  .niche {
+    display: grid;
+    padding: 19px 14px 14px; /* the shadow takes 5px of the top */
+    background: var(--bg);
+    box-shadow: inset calc(var(--sun) * 5px) 5px 0 var(--shade);
+    place-items: center;
+  }
+  .tool-body .niche {
+    margin: -4px -14px 0;
+  }
+  .media :is(img, video) {
+    border-radius: 0;
+  }
+  .frame {
+    position: relative;
+  }
+  .frame > .mosaic {
+    position: absolute;
+    inset: 0;
+    width: auto !important; /* as large as the picture, whatever that turned out to be */
+    background: none;
+  }
+  /* Once the first tile lies there, everybody can see that it is being made. */
+  .tool.running:has(.mosaic .laid) + .working {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  /* Light ------------------------------------------------------------------------ */
+  /* The prompt box stands in a corner of the house: behind it is the wall, and a floor that begins a little below its top.
+     On the start page the sun comes through an arched window, runs down the wall and bends where it meets the floor. */
+  .composer {
+    --floor-at: 44px;
+    --sun-at: calc(50% + var(--sun) * 350px - 160px);
+  }
+  .prompt::before,
+  .composer.start .prompt::after {
+    position: absolute;
+    z-index: -1;
+    top: var(--floor-at);
+    height: 200vh;
+    content: '';
+  }
+  .prompt::before {
+    right: -100vw;
+    left: -100vw;
+    background: var(--floor);
+  }
+  .composer.start .prompt::after {
+    left: var(--sun-at);
+    width: 320px;
+    background: linear-gradient(90deg, var(--lit-floor) 153px, transparent 0 167px, var(--lit-floor) 0);
+    transform: skewX(calc(var(--sun) * 38deg));
+    transform-origin: top;
+  }
+  .composer.start .modes {
+    position: relative;
+  }
+  .composer.start .modes::before {
+    position: absolute;
+    z-index: -1;
+    bottom: calc(-4px - var(--floor-at));
+    left: var(--sun-at);
+    width: 320px;
+    height: 440px;
+    border-radius: var(--round) var(--round) 0 0;
+    background:
+      linear-gradient(90deg, transparent 153px, var(--bg) 0 167px, transparent 0),
+      linear-gradient(transparent 153px, var(--bg) 0 167px, transparent 0) var(--lit);
+    transform: skewX(calc(var(--sun) * -22deg));
+    transform-origin: bottom;
+    content: '';
+  }
+
+  .space-taken .arch-fill {
+    fill: var(--paint);
+  }
+  .space-taken[data-mode='idle'] .arch-fill {
+    fill: var(--idle);
+  }
+
+  /* The first start: a wall with the same light on it, and a door of its own for every step. The buttons lie on a step too. */
+  .hall {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    overflow: hidden;
+    background: linear-gradient(to top, var(--floor) 64px, transparent 0);
+    --middle: calc(50% + 344px);
+  }
+  .hall::before,
+  .hall::after {
+    position: absolute;
+    left: calc(var(--middle) - 160px + var(--sun) * 60px);
+    width: 320px;
+    content: '';
+  }
+  .hall::before {
+    bottom: 64px;
+    height: 480px;
+    border-radius: var(--round) var(--round) 0 0;
+    background:
+      linear-gradient(90deg, transparent 153px, var(--bg) 0 167px, transparent 0),
+      linear-gradient(transparent 153px, var(--bg) 0 167px, transparent 0) var(--lit);
+    transform: skewX(calc(var(--sun) * -22deg));
+    transform-origin: bottom;
+  }
+  .hall::after {
+    top: calc(100% - 64px);
+    height: 64px;
+    background: linear-gradient(90deg, var(--lit-floor) 153px, transparent 0 167px, var(--lit-floor) 0);
+    transform: skewX(calc(var(--sun) * 38deg));
+    transform-origin: top;
+  }
+  .hall > .room {
+    position: absolute;
+    z-index: 1;
+    bottom: 64px;
+    left: calc(var(--middle) - 100px);
+    width: 200px;
+    border: solid var(--trim);
+    border-width: 7px 7px 0;
+    aspect-ratio: 5 / 7;
+  }
+  .wizard footer {
+    padding: 12px 14px 31px;
+    border-top: 4px solid var(--paint);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  /* What is picked to install is a door that opens. */
+  .card > .room {
+    flex: none;
+    width: 38px;
+    border: solid var(--trim);
+    border-width: 2px 2px 0;
+    aspect-ratio: 5 / 6.4;
+  }
+  .card > .room + svg {
+    display: none;
+  }
+  /* On a white card, lime white would not be seen. */
+  .card > .room,
+  .asks > .room,
+  .taste[aria-checked='true'] .room {
+    border-color: light-dark(var(--line), var(--trim));
+  }
+  @media (max-width: 1160px) {
+    .hall > .room,
+    .hall::before,
+    .hall::after {
+      display: none;
+    }
+  }
+
+  /* The browser: a window of the house, with a view. Its shutters are open, ajar while a page opens, and shut when none can. */
+  .browser-view {
+    position: relative;
+    width: 112px;
+    height: 142px;
+    margin-bottom: 12px;
+    overflow: hidden;
+    border: solid var(--frame);
+    border-width: 6px 6px 0;
+    border-radius: var(--round) var(--round) 0 0;
+    background:
+      linear-gradient(90deg, transparent 47px, var(--frame) 0 53px, transparent 0),
+      linear-gradient(transparent 66px, var(--frame) 0 72px, transparent 0),
+      radial-gradient(circle at calc(50% - var(--sun) * 26px) 34px, #fff4e6 8px, transparent 8.5px),
+      radial-gradient(90px 60px at 80% 100%, var(--paint-code) 99%, transparent),
+      linear-gradient(var(--sky) 76%, var(--paint-image) 0);
+    perspective: 420px;
+    --frame: light-dark(var(--line), var(--trim));
+  }
+  .browser-view::before,
+  .browser-view::after {
+    position: absolute;
+    inset: 0 50% 0 0;
+    background:
+      linear-gradient(color-mix(in srgb, var(--paint) 82%, transparent) 0 0),
+      var(--tiles) left bottom / 100% auto var(--paint);
+    transform: rotateY(74deg);
+    transform-origin: left;
+    content: '';
+  }
+  .browser-view::after {
+    inset: 0 0 0 50%;
+    transform: rotateY(-74deg);
+    transform-origin: right;
+  }
+  .browser-view[data-state='problem']::before,
+  .browser-view[data-state='problem']::after {
+    transform: none;
+  }
+  .browser-line[data-mode] {
+    background: var(--floor);
+  }
+
+  /* Nothing here yet: an empty niche. */
+  .empty::before {
+    display: block;
+    width: 44px;
+    height: 58px;
+    margin-bottom: 14px;
+    border-radius: 22px 22px 0 0;
+    background: var(--sunk);
+    box-shadow: inset calc(var(--sun) * 8px) 8px 0 var(--shade);
+    content: '';
+  }
+
+  @media (max-width: 480px) {
+    .riser {
+      --share: 5%;
+      aspect-ratio: 20;
+    }
+  }
+  @media (max-width: 600px) {
+    .frieze {
+      grid-template-columns: repeat(16, 1fr);
+    }
+    .frieze i:nth-child(n + 17) {
+      display: none;
+    }
+    .composer.start .room {
+      border-width: 3px 3px 0;
+    }
+    .asks {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .asks > .room {
+      display: none;
+    }
+  }
+}

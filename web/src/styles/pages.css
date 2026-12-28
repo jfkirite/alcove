@@ -12,6 +12,10 @@
   margin: 0 auto;
   padding: 40px 24px 72px;
 }
+/* For looks that lay all parts of a page on one sheet. */
+.sheet {
+  display: contents;
+}
 .toolbar + .page .page-inner {
   padding-top: 8px;
 }
@@ -226,7 +230,7 @@ summary:hover {
     flex-wrap: wrap;
   }
   .item-main.wraps .item-text {
-    flex-basis: 100%;
+    flex-basis: calc(100% - 44px); /* beside the arch */
   }
   .pair {
     grid-template-columns: 1fr;

@@ -10,9 +10,28 @@ const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').rep
 const marked = new Marked({
   gfm: true,
   breaks: true,
+  // A link can't hold another, so of a picture that leads to a page only its words stay.
+  walkTokens(t) {
+    if (t.type === 'link')
+      t.tokens = t.tokens?.map(k => (k.type === 'image' ? { type: 'text', raw: k.raw, text: k.text || 'Picture' } : k))
+  },
   renderer: {
     // Raw HTML in a reply is shown as text, so a reply can't imitate this app's own buttons and cards.
     html: ({ text }) => (/^<br\s*\/?>$/i.test(text.trim()) ? '<br>' : escape(text)),
+    // What the AI made is shown with its step, and pictures from elsewhere are not loaded. Those stay as a link.
+    image({ href, title, text }) {
+      const words = text || 'Picture'
+      return /^https?:/i.test(href)
+        ? this.link({
+            type: 'link',
+            raw: '',
+            href,
+            title,
+            text: words,
+            tokens: [{ type: 'text', raw: words, text: words }],
+          })
+        : ''
+    },
     code({ text, lang }) {
       const name = (lang ?? '').split(/\s/)[0]
       const body = name && hljs.getLanguage(name) ? hljs.highlight(text, { language: name }).value : escape(text)
@@ -32,12 +51,18 @@ async function copyCode(e: MouseEvent) {
   const button = (e.target as HTMLElement).closest<HTMLElement>('[data-copy]')
   if (!button) return
   await navigator.clipboard.writeText(button.closest('figure')?.querySelector('code')?.textContent ?? '')
-  button.textContent = 'Copied'
-  setTimeout(() => (button.textContent = 'Copy'), 1500)
+  const say = (words: string, copied: boolean) => {
+    button.textContent = words
+    button.classList.toggle('copied', copied)
+  }
+  say('Copied', true)
+  setTimeout(say, 1600, 'Copy', false)
 }
 
+export const toHtml = (text: string) => DOMPurify.sanitize(marked.parse(plainMath(text), { async: false }), RULES)
+
 export function Markdown({ text }: { text: string }) {
-  const html = useMemo(() => DOMPurify.sanitize(marked.parse(plainMath(text), { async: false }), RULES), [text])
+  const html = useMemo(() => toHtml(text), [text])
   return <div className="prose" onClick={copyCode} dangerouslySetInnerHTML={{ __html: html }} />
 }
 

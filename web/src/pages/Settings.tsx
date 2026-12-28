@@ -5,6 +5,9 @@ import { Button, Field, Input, Switch } from '../components/controls.tsx'
 import { ask } from '../components/Dialog.tsx'
 import { Icon } from '../components/Icon.tsx'
 import { Select } from '../components/Select.tsx'
+import type { Effects } from '../looks/look.tsx'
+import { ThemePart } from '../looks/ThemePart.tsx'
+import { Browsing } from './Browsing.tsx'
 import { ErrorText, Page, Section, useAction } from './page.tsx'
 
 const APPROVALS = [
@@ -32,11 +35,6 @@ const PASSWORD = [
     note: "Then it isn't asked for again until you quit Alcove, or until 15 minutes pass without a change. You still press Allow each time. Alcove keeps only the permission, never the password. This stops when the AI uses Full access, your screen, one of your programs or another agent such as Codex, and when a connection runs without the sandbox: a program could then press Allow by itself. From then on, your password is asked for every time until you restart the computer.",
   },
 ] as const
-const THEMES = [
-  { value: 'system' as const, label: 'Match the computer' },
-  { value: 'light' as const, label: 'Light' },
-  { value: 'dark' as const, label: 'Dark' },
-]
 const THINKING = [
   { value: 'off' as const, label: 'Off, the fastest' },
   { value: 'short' as const, label: 'Short' },
@@ -115,8 +113,8 @@ function TextSetting({ label, value, onSave, placeholder, note, number, lines }:
   )
 }
 
-type Props = { state: State; status: Status | null; reload: () => void; onQuit: () => void }
-export function SettingsPage({ state, status, reload, onQuit }: Props) {
+type Props = { state: State; status: Status | null; effects: Effects; reload: () => void; onQuit: () => void }
+export function SettingsPage({ state, status, effects, reload, onQuit }: Props) {
   const { error, run } = useAction()
   const s = state.settings
   /** Saves a change and answers with an error message, or nothing when it worked. */
@@ -146,6 +144,8 @@ export function SettingsPage({ state, status, reload, onQuit }: Props) {
   return (
     <Page title="Settings" lead="Changes are saved as you make them.">
       <ErrorText text={error} />
+      <ThemePart settings={s} effects={effects} set={set} />
+
       <Section title="How agents ask">
         <fieldset className="form">
           <legend className="only-read">When agents ask you first</legend>
@@ -174,6 +174,8 @@ export function SettingsPage({ state, status, reload, onQuit }: Props) {
       </Section>
 
       <Access settings={s} system={status?.system} set={set} />
+
+      <Browsing />
 
       <Section title="Starting and stopping">
         <StartAtLogin />
@@ -225,9 +227,6 @@ export function SettingsPage({ state, status, reload, onQuit }: Props) {
       <Section title="You and the app">
         {text('userName', 'Your name')}
         {text('appName', 'App name')}
-        <Field label="Theme">
-          {id => <Select id={id} label="Theme" value={s.theme} options={THEMES} onChange={theme => set({ theme })} />}
-        </Field>
         {text('instructions', 'Standing instructions', {
           lines: 4,
           placeholder: 'Such as: answer in short paragraphs and use metric units',

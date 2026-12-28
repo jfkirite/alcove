@@ -1,5 +1,5 @@
 // The panel on the right with the files agents make.
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type Ref } from 'react'
 import { api, gb } from './api.ts'
 import { Button, IconButton } from './components/controls.tsx'
 import { Icon } from './components/Icon.tsx'
@@ -7,6 +7,7 @@ import { SourceCode } from './components/Markdown.tsx'
 
 type Entry = { path: string; size: number; changed: number }
 type Props = {
+  ref?: Ref<HTMLElement>
   project: string
   previewKey: string
   folder: string
@@ -15,7 +16,7 @@ type Props = {
   onClose: () => void
 }
 /** The files of the workspace or project. Web pages open as pages, everything else as text. */
-export function FilesPanel({ project, previewKey, folder, tick, onClose }: Props) {
+export function FilesPanel({ ref, project, previewKey, folder, tick, onClose }: Props) {
   const [files, setFiles] = useState<Entry[]>([])
   const [path, setPath] = useState('')
   const [text, setText] = useState('')
@@ -81,7 +82,7 @@ export function FilesPanel({ project, previewKey, folder, tick, onClose }: Props
 
   const problem = error || (path ? '' : listError)
   return (
-    <aside className="files" aria-label="Files">
+    <aside className="files" aria-label="Files" ref={ref} tabIndex={-1}>
       <div className="files-head">
         {path ? (
           <>

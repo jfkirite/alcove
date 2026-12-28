@@ -51,6 +51,8 @@ export const listProviders = () => ({
   list: list.map(({ key, ...p }) => ({ ...p, hasKey: !!key })),
   presets: PRESETS.map(({ name, url }) => ({ name, url })),
 })
+/** For taking them out of other texts. */
+export const keysInUse = () => list.map(p => p.key).filter(Boolean)
 const idOf = (p: Provider, m: Picked) => `cloud:${p.id}/${m.id}`
 const shown = (p: Provider, m: Picked): CloudModel => ({ ...m, id: idOf(p, m), provider: p.name, where: p.where })
 export const cloudModels = () => list.flatMap(p => p.models.map(m => shown(p, m)))

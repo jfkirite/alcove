@@ -7,6 +7,8 @@ import { Icon } from '../components/Icon.tsx'
 import { Select } from '../components/Select.tsx'
 import { ErrorText, Item, Page, Section, useAction } from './page.tsx'
 import { OtherServices } from './Services.tsx'
+import { DeleteButton, MediaModels, Space, useStored } from './Stored.tsx'
+import { Spending } from './Spending.tsx'
 
 type Hit = { id: string; downloads: number; license: string; vision: boolean }
 type Kind = 'chat' | 'diffusion_models' | 'text_encoders' | 'vae' | 'loras'
@@ -26,6 +28,8 @@ type Props = { state: State; status: Status | null; reload: () => void; onDefaul
 export function ModelsPage({ state, status, reload, onDefault }: Props) {
   const { error, run } = useAction()
   const jobs = status?.downloads ?? []
+  const storage = useStored(jobs.map(j => j.id + j.state).join(), reload)
+  const sizeOf = (m: Model) => storage.list.find(s => s.id === m.id)?.size ?? m.sizeGb * 1e9
 
   const use = (key: string, id: string) =>
     run(
@@ -37,6 +41,7 @@ export function ModelsPage({ state, status, reload, onDefault }: Props) {
   return (
     <Page title="Models" lead="The models on this computer, and those of other services if you add any.">
       <ErrorText text={error} />
+      {storage.problemOf('')}
       <Section title="On this computer">
         {state.models.length ? (
           <>
@@ -49,9 +54,16 @@ export function ModelsPage({ state, status, reload, onDefault }: Props) {
                 <Item
                   wraps
                   key={m.id}
+                  lead={<Space id={m.id} storage={storage} />}
                   name={m.name}
-                  note={`${m.sizeGb.toFixed(1)} GB${m.vision ? ', sees pictures' : ''}`}
-                  end={<Uses state={state} model={m} onUse={use} />}
+                  note={`${gb(sizeOf(m))}${m.vision ? ', sees pictures' : ''}`}
+                  end={
+                    <>
+                      <Uses state={state} model={m} onUse={use} />
+                      <DeleteButton id={m.id} name={m.name} storage={storage} />
+                    </>
+                  }
+                  more={storage.problemOf(m.id)}
                 />
               ))}
             </ul>
@@ -60,6 +72,7 @@ export function ModelsPage({ state, status, reload, onDefault }: Props) {
           <p className="empty">No language models yet. Search below to get one.</p>
         )}
       </Section>
+      <MediaModels storage={storage} />
       {jobs.length > 0 && (
         <Section title="Downloads">
           <ul className="list">
@@ -76,6 +89,7 @@ export function ModelsPage({ state, status, reload, onDefault }: Props) {
       )}
       <Find totalMb={status?.gpu?.totalMb ?? 0} />
       <OtherServices onChange={reload} />
+      <Spending tick={state.cloud} />
     </Page>
   )
 }

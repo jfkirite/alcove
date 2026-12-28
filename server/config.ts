@@ -2,6 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { DEFAULT_LOOK, isLook, type LookId } from './looks.ts'
 
 export const ROOT = path.resolve(import.meta.dirname, '..')
 /** Where everything the app makes or downloads is kept. The packaged app sets this to a folder in the user's home. */
@@ -38,7 +39,10 @@ export type Approval = 'ask' | 'untilWeb' | 'never'
 export type Settings = {
   appName: string
   userName: string
+  look: LookId
   theme: 'system' | 'light' | 'dark'
+  /** How much moves on screen. auto: full, unless the computer asks for less motion. */
+  effects: 'auto' | 'full' | 'calm' | 'off'
   instructions: string
   approval: Approval
   /** ask: the system asks for the password before every change to it. once: only before the first, for a while. */
@@ -77,7 +81,9 @@ export type Settings = {
 const DEFAULTS: Settings = {
   appName: 'Alcove',
   userName: '',
+  look: DEFAULT_LOOK,
   theme: 'system',
+  effects: 'auto',
   instructions: '',
   approval: 'ask',
   systemAccess: 'ask',
@@ -106,6 +112,7 @@ const DEFAULTS: Settings = {
   closeToTray: true,
 }
 
+const EFFECTS = ['auto', 'full', 'calm', 'off']
 const ADDRESSES = ['comfyUrl', 'externalUrl', 'searxngUrl'] as const
 function tidy(s: Settings): Settings {
   for (const k of ADDRESSES) s[k] = s[k].replace(/\/+$/, '')
@@ -120,6 +127,8 @@ try {
   // Whatever a damaged file says, these are only on when it says exactly so.
   current.fullAccess = current.fullAccess === true
   if (current.systemAccess !== 'once') current.systemAccess = 'ask'
+  if (!isLook(current.look)) current.look = DEFAULT_LOOK // such as one that only a newer version has
+  if (!EFFECTS.includes(current.effects)) current.effects = 'auto'
 } catch {
   /* first start */
 }
@@ -148,7 +157,9 @@ export function saveSettings(patch: Record<string, unknown>): Settings {
   const s = tidy(next as Settings)
   if (!['ask', 'untilWeb', 'never'].includes(s.approval)) throw new Error('Unknown approval setting.')
   if (!['ask', 'once'].includes(s.systemAccess)) throw new Error('Unknown password setting.')
+  if (!isLook(s.look)) throw new Error('Unknown look.')
   if (!['system', 'light', 'dark'].includes(s.theme)) throw new Error('Unknown theme.')
+  if (!EFFECTS.includes(s.effects)) throw new Error('Unknown effects setting.')
   if (!['off', 'short', 'full'].includes(s.chatThinking)) throw new Error('Unknown thinking setting.')
   if (!['full', 'share'].includes(s.gpuUse)) throw new Error('Unknown graphics memory setting.')
   if (!Number.isFinite(s.idleMinutes) || s.idleMinutes < 0 || s.idleMinutes > 1440)

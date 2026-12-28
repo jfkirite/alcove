@@ -1,0 +1,275 @@
+/* Everything that moves. Only position, turn, size and opacity change, so the graphics card has next to nothing to do.
+   Full is written here, and Calm only fades. */
+@scope (:root[data-look='rooms']) {
+  /* Doors swing, and a door under the pointer opens a crack. */
+  .leaf {
+    transition: transform 0.55s var(--swing);
+  }
+  button:hover > .room:not(.open) .leaf,
+  button:active > .room:not(.open) .leaf {
+    transform: rotateY(26deg);
+    transition-duration: 0.3s;
+  }
+  button:hover > .room:not(.open) .leaf:last-child,
+  button:active > .room:not(.open) .leaf:last-child {
+    transform: rotateY(-26deg);
+  }
+
+  /* At the first start the door of each step opens as you come to it. */
+  .hall .leaf {
+    animation: rooms-shut 0.8s 0.25s var(--swing) backwards;
+  }
+  .wizard-page > :not(header) {
+    animation: rooms-rise 0.34s var(--click) backwards;
+  }
+
+  /* A message is a tile that is put down. */
+  .asked.sent {
+    transform-origin: right bottom;
+    animation: rooms-settle 0.42s var(--click);
+  }
+  .answered.live > .tool,
+  .change {
+    animation: rooms-rise 0.3s var(--click);
+  }
+  .ideas li {
+    animation: rooms-rise 0.34s var(--click) backwards;
+  }
+  .ideas li:nth-child(2) {
+    animation-delay: 0.05s;
+  }
+  .ideas li:nth-child(3) {
+    animation-delay: 0.1s;
+  }
+  .frieze i {
+    animation: rooms-lay 0.4s var(--click) var(--wait) backwards;
+  }
+  .turning i {
+    animation: rooms-turn 3.2s var(--click) infinite;
+  }
+  .turning i:nth-child(2) {
+    animation-delay: 0.12s;
+  }
+  .turning i:nth-child(3) {
+    animation-delay: 0.36s;
+  }
+  .turning i:nth-child(4) {
+    animation-delay: 0.24s;
+  }
+  .composer.busy .riser::after {
+    opacity: 0.6;
+    animation: rooms-along 4s steps(40) infinite;
+  }
+  .mosaic i {
+    transition:
+      transform 0.4s var(--click),
+      opacity 0.15s;
+  }
+  .mosaic.open i {
+    animation: rooms-lift 0.45s var(--swing) var(--wait) forwards;
+  }
+
+  /* The small door of a step swings while the step runs, and opens wide when it is done. */
+  .door::before {
+    transition: transform 0.4s var(--swing);
+  }
+  .running > .tool-head .door::before {
+    animation: rooms-ajar 1.1s ease-in-out infinite alternate;
+  }
+
+  .browser-view::before,
+  .browser-view::after {
+    transition: transform 0.55s var(--swing);
+  }
+  .browser-view[data-state='opening']::before {
+    animation: rooms-ajar 1.1s steps(33) infinite alternate;
+  }
+  .browser-view[data-state='opening']::after {
+    animation: rooms-ajar-right 1.1s steps(33) infinite alternate;
+  }
+
+  /* A step that waits knocks, twice, every now and then. After half a minute it is still, so the window can rest. */
+  .asks > .room {
+    animation: rooms-knock 5s 0.6s 6;
+  }
+
+  .dialog[open],
+  .popup {
+    animation: rooms-rise 0.22s var(--click);
+  }
+  .dialog[open]::backdrop,
+  .backdrop {
+    animation: appear 0.2s;
+  }
+  .files {
+    animation: rooms-slide 0.32s var(--swing);
+  }
+
+  /* Through the door into the chat. It starts where the door was. */
+  .walk {
+    position: absolute;
+    z-index: 5;
+    border: solid var(--paint);
+    border-width: 6px 6px 0;
+    border-radius: var(--round) var(--round) 0 0;
+    box-shadow: 0 0 0 1600px var(--bg);
+    transform-origin: 50% 65%;
+    pointer-events: none;
+    animation: rooms-walk 0.65s cubic-bezier(0.75, 0, 0.7, 1) forwards;
+  }
+  .main:has(> .walk) .asked.sent {
+    animation-delay: 0.35s;
+    animation-fill-mode: backwards;
+  }
+
+  /* Buttons go down when they are pressed. */
+  :is(.button, .send, .pill, .icon-button):active:not(:disabled) {
+    transform: translateY(2px);
+  }
+  .send svg {
+    transition: transform 0.2s var(--click);
+  }
+  .send:hover:not(:disabled) svg {
+    transform: translateY(-3px);
+  }
+
+  /* While a picture or video is made, everything that repeats rests. What goes on around a question that waits does too. */
+  :scope[data-making] :is(.turning i, .asks > .room, .dot.live),
+  :scope:is([data-making], [data-effects='calm']) .browser-view::before,
+  :scope:is([data-making], [data-effects='calm']) .browser-view::after,
+  :scope[data-making] .door::before,
+  :scope:is([data-making], [data-waiting]) .arch-fill path,
+  :scope:is([data-making], [data-waiting]) .riser::after {
+    animation: none !important;
+  }
+  :scope:is([data-making], [data-waiting]) .riser::after {
+    opacity: 0 !important;
+  }
+
+  /* Calm: what is new fades in, and one small sign shows that work goes on. */
+  :scope[data-effects='calm'] :is(.leaf, .mosaic i, .send svg, .arch-fill),
+  :scope[data-effects='calm'] .door::before {
+    transition: opacity 0.2s;
+  }
+  :scope[data-effects='calm']
+    :is(.asked.sent, .answered.live > .tool, .change, .ideas li, .wizard-page > :not(header), .dialog, .popup, .files) {
+    animation: appear 0.2s;
+  }
+  :scope[data-effects='calm'] :is(.hall .leaf, .frieze i, .asks > .room, .arch-fill path),
+  :scope[data-effects='calm'] .door::before {
+    animation: none;
+  }
+  :scope[data-effects='calm'] .turning i {
+    animation: pulse 1.6s steps(16) infinite alternate;
+  }
+  :scope[data-effects='calm'] .mosaic.open i {
+    animation: appear 0.3s reverse forwards;
+  }
+
+  :scope[data-effects='off'] .frame > .mosaic,
+  :scope:is([data-effects='off'], [data-effects='calm']) .walk,
+  :scope:is([data-effects='off'], [data-effects='calm']) .riser::after {
+    display: none;
+  }
+}
+
+@keyframes rooms-shut {
+  from {
+    transform: none;
+  }
+}
+@keyframes rooms-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
+@keyframes rooms-settle {
+  from {
+    opacity: 0;
+    transform: translateY(46px) scale(0.94);
+  }
+}
+
+@keyframes rooms-turn {
+  18%,
+  25% {
+    transform: rotate(90deg);
+  }
+  43%,
+  50% {
+    transform: rotate(180deg);
+  }
+  68%,
+  75% {
+    transform: rotate(270deg);
+  }
+  93%,
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes rooms-lay {
+  from {
+    opacity: 0;
+    transform: rotate(-90deg) scale(0.5);
+  }
+}
+
+@keyframes rooms-lift {
+  to {
+    opacity: 0;
+    transform: rotate(90deg) scale(0.3);
+  }
+}
+
+@keyframes rooms-along {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes rooms-knock {
+  0%,
+  6%,
+  12%,
+  100% {
+    transform: none;
+  }
+  3%,
+  9% {
+    transform: translateX(-2px) rotate(-1deg);
+  }
+}
+
+@keyframes rooms-ajar {
+  from {
+    transform: rotateY(18deg);
+  }
+  to {
+    transform: rotateY(62deg);
+  }
+}
+
+@keyframes rooms-ajar-right {
+  from {
+    transform: rotateY(-18deg);
+  }
+  to {
+    transform: rotateY(-62deg);
+  }
+}
+
+@keyframes rooms-walk {
+  to {
+    transform: scale(24);
+  }
+}
+
+@keyframes rooms-slide {
+  from {
+    transform: translateX(100%);
+  }
+}

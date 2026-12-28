@@ -2,14 +2,18 @@
 // format of OpenAI, each with its own differences, which are handled here.
 import type { ChatMessage, Reply } from './engine.ts'
 import { brokenAnswer, explain, reach, serviceOf, textOf } from './providers.ts'
+import { hold, note, type Question, type Usage } from './spending.ts'
 
-type Heard = { onText: (t: string) => void; onThinking: (t: string) => void }
+/** Who listens to the words can say `false` when it was enough. Then the answer ends there. */
+type Heard = { onText: (t: string) => unknown; onThinking: (t: string) => void }
 type Order = Heard & {
   model: string
   messages: ChatMessage[]
   tools?: unknown[]
   signal: AbortSignal
   say: (s: string) => void
+  reply?: string
+  overLimit?: (q: Question) => Promise<boolean>
 }
 type Fail = (error: unknown) => Error
 type Tool = { function: { name: string; description?: string; parameters?: unknown } }
@@ -29,6 +33,7 @@ async function* pieces(body: ReadableStream<Uint8Array>): AsyncGenerator<string>
   if (data(buf)) yield data(buf)
 }
 
+export const ENOUGH = 'enough'
 /** Collects an answer while it arrives, and passes the words on at once. */
 function collect(o: Heard) {
   const r: Reply = { text: '', thinking: '', calls: [], promptTokens: 0, tokens: 0, perSecond: 0, finish: '' }
@@ -46,7 +51,7 @@ function collect(o: Heard) {
     write(s: unknown) {
       if (!s || typeof s !== 'string') return
       r.text += s
-      o.onText(s)
+      if (o.onText(s) === false) r.finish = ENOUGH
     },
     think(s: unknown) {
       if (!s || typeof s !== 'string') return
@@ -75,11 +80,37 @@ type Delta = {
   }[]
 }
 type Detail = { type?: string; index?: number; text?: string; summary?: string; signature?: string }
-type Usage = { prompt_tokens?: number; completion_tokens?: number }
+type Said = {
+  prompt_tokens?: number
+  completion_tokens?: number
+  input_tokens?: number
+  output_tokens?: number
+  total_tokens?: number
+  /** OpenRouter, in dollars. With a key of the user's own behind it, what that costs comes on top. */
+  cost?: number | { total_cost?: number }
+  is_byok?: boolean
+  cost_details?: { upstream_inference_cost?: number }
+  /** Grok. There are 10 billion in a dollar. */
+  cost_in_usd_ticks?: number
+}
+/** What a service says about one answer. Some leave out the reasoning, which only the sum of both then holds. */
+export function usageOf(u: Said): Usage {
+  const n = (v: unknown) => (typeof v === 'number' && v > 0 && Number.isFinite(v) ? v : 0)
+  const input = n(u.prompt_tokens ?? u.input_tokens)
+  const output = Math.max(n(u.completion_tokens ?? u.output_tokens), n(u.total_tokens) - input)
+  const said = typeof u.cost === 'object' ? u.cost?.total_cost : u.cost
+  const cost =
+    typeof said === 'number'
+      ? n(said) + (u.is_byok ? n(u.cost_details?.upstream_inference_cost) : 0)
+      : typeof u.cost_in_usd_ticks === 'number'
+        ? n(u.cost_in_usd_ticks) / 1e10
+        : undefined
+  return { input, output, ...(cost !== undefined && { cost }) }
+}
 type Chunk = {
   error?: unknown
-  usage?: Usage | null
-  x_groq?: { usage?: Usage }
+  usage?: Said | null
+  x_groq?: { usage?: Said }
   timings?: { predicted_per_second?: number }
   choices?: { error?: unknown; finish_reason?: string; delta?: Delta; message?: Delta }[]
 }
@@ -101,6 +132,7 @@ export async function readChat(res: Response, o: Heard, fail: Fail = engineFail)
     if (usage) {
       r.promptTokens = usage.prompt_tokens ?? 0
       r.tokens = usage.completion_tokens ?? 0
+      r.usage = usageOf(usage)
     }
     if (j.timings?.predicted_per_second) r.perSecond = j.timings.predicted_per_second
     if (!c) return
@@ -136,9 +168,11 @@ export async function readChat(res: Response, o: Heard, fail: Fail = engineFail)
     take(JSON.parse(await textOf(res, 30_000_000)))
     ended = began
   } else
-    for await (const data of pieces(res.body!))
+    for await (const data of pieces(res.body!)) {
       if (data === '[DONE]') ended = true
       else take(JSON.parse(data))
+      if (r.finish === ENOUGH) break
+    }
   // Half an answer would pass for a whole one, and a web page for an empty one.
   if (fail !== engineFail && !ended && !r.finish)
     throw began ? new TypeError('ended early') : new SyntaxError('no answer')
@@ -166,7 +200,7 @@ type Late = {
   response?: {
     error?: unknown
     incomplete_details?: { reason?: string }
-    usage?: { input_tokens?: number; output_tokens?: number }
+    usage?: Said
   }
 }
 /** Reads an answer in the newer format of OpenAI, which its recent models need for tools. */
@@ -174,6 +208,7 @@ async function readResponses(res: Response, o: Heard, fail: Fail): Promise<Reply
   const { r, beat, write, think, done } = collect(o)
   let thoughts: unknown[] = [] // encrypted, and wanted back right before what followed them
   for await (const data of pieces(res.body!)) {
+    if (r.finish === ENOUGH) break
     if (data === '[DONE]') continue
     const e = JSON.parse(data) as Late
     if (e.delta) beat()
@@ -198,6 +233,7 @@ async function readResponses(res: Response, o: Heard, fail: Fail): Promise<Reply
     else if (e.type === 'response.completed' || e.type === 'response.incomplete') {
       r.promptTokens = e.response?.usage?.input_tokens ?? 0
       r.tokens = e.response?.usage?.output_tokens ?? 0
+      if (e.response?.usage) r.usage = usageOf(e.response.usage)
       const why = e.response?.incomplete_details?.reason
       r.finish = !why ? 'stop' : why === 'max_output_tokens' ? 'length' : why
     }
@@ -245,6 +281,7 @@ export async function askCloud(o: Order): Promise<Reply> {
   learned.set(s.source, fixes)
   const all = (o.tools ?? []) as Tool[]
   const names = new Map(all.map(t => [safe(t.function.name), t.function.name]))
+  await hold(s, o.reply ?? '', lettersIn([o.messages, all]), o.overLimit)
   for (;;) {
     const late = fixes.has('responses'),
       tools = fixes.has('tools')
@@ -261,9 +298,11 @@ export async function askCloud(o: Order): Promise<Reply> {
         explain(s, Number((e as { code?: unknown }).code) || 0, JSON.stringify(e), undefined, s.title)
       try {
         const r = await (late ? readResponses : readChat)(res, o, fail)
+        note(s, o.reply ?? '', { usage: r.usage, cut: r.finish === ENOUGH })
         for (const c of r.calls) c.name = names.get(c.name) ?? c.name
         return { ...r, from: s.source }
       } catch (e) {
+        note(s, o.reply ?? '', { cut: true })
         throw brokenAnswer(s, e, o.signal)
       }
     }
@@ -277,6 +316,10 @@ export async function askCloud(o: Order): Promise<Reply> {
     fixes.add(next)
   }
 }
+
+/** About how much is sent. A picture is long as text, but counts like about a page. */
+const lettersIn = (all: unknown) =>
+  JSON.stringify(all, (_, v) => (typeof v === 'string' && v.startsWith('data:') ? ' '.repeat(4000) : v)).length
 
 const callsOf = (m: ChatMessage) => (m.tool_calls ?? []) as Call[]
 /** The usual chat format, with only the fields every service knows, and what this one asked to get back. */

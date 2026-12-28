@@ -178,7 +178,7 @@ test('the full window shows the same model without loading it again', { skip }, 
   const dialog = page.getByRole('dialog', { name: '3D model' })
   await dialog.getByRole('application').waitFor()
   await page.waitForTimeout(300)
-  assert.equal(await page.locator('canvas').count(), 1)
+  assert.equal(await page.locator('.model canvas').count(), 1)
   assert.deepEqual(await page.evaluate(inspect), [])
   const wide = (await dialog.locator('canvas').boundingBox())!.width
   assert.ok(wide > 1000, `${wide}`)
@@ -226,7 +226,7 @@ test('a model that rests is not drawn again and again', { skip }, async () => {
 test('only a few models are awake, and one far away leaves a picture', { skip }, async () => {
   const page = await open('Many')
   const all = page.locator('.thread .model')
-  const awake = () => page.locator('canvas').count()
+  const awake = () => page.locator('.model canvas').count()
   for (let i = LOADS - 1; i >= 0; i--) {
     await all.nth(i).scrollIntoViewIfNeeded()
     await all.nth(i).locator('canvas').waitFor()
@@ -257,12 +257,12 @@ test('many models on one screen: the ones that rest wake when pressed', { skip }
   const page = await open('Many', { viewport: { width: 700, height: 4200 } })
   const wake = page.getByRole('button', { name: 'Show in 3D' })
   await wake.first().waitFor()
-  await page.waitForFunction(() => document.querySelectorAll('canvas').length === 3)
+  await page.waitForFunction(() => document.querySelectorAll('.model canvas').length === 3)
   await page.waitForFunction(n => document.querySelectorAll('.model > .button').length === n, LOADS - 3)
   assert.equal(await page.locator('.thread .model > img').count(), LOADS - 3)
   await wake.first().click()
   await page.waitForFunction(n => document.querySelectorAll('.model > .button').length === n, LOADS - 3)
-  await page.waitForFunction(() => document.querySelectorAll('canvas').length === 3)
+  await page.waitForFunction(() => document.querySelectorAll('.model canvas').length === 3)
   await done(page)
 })
 test('a model that can not be shown says why, and can still be downloaded', { skip }, async () => {
@@ -284,7 +284,7 @@ test('without 3D drawing there is a clear message', { skip }, async () => {
 test('when the graphics card gives up, the model can be shown again', { skip }, async () => {
   const page = await open('Shapes')
   await model(page).waitFor()
-  await page.locator('canvas').evaluate((c: HTMLCanvasElement) => {
+  await page.locator('.model canvas').evaluate((c: HTMLCanvasElement) => {
     c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext()
   })
   await page.getByRole('button', { name: 'Show in 3D' }).click()

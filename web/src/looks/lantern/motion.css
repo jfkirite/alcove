@@ -1,0 +1,185 @@
+/* What arrives, answers or leaves. Only transform and opacity move, so the graphics card stays free for the AI. */
+@scope (:root[data-look='lantern']) {
+  :scope {
+    --lift: 14px;
+  }
+  .home-inner > :not(.composer),
+  .page-inner,
+  .center-page > div,
+  .wizard-page > * {
+    animation: lantern-arrive 0.6s var(--ease) backwards;
+  }
+  .ideas li {
+    animation: lantern-arrive 0.5s var(--ease) backwards;
+  }
+  .ideas li:nth-child(2) {
+    animation-delay: 60ms;
+  }
+  .ideas li:nth-child(3) {
+    animation-delay: 120ms;
+  }
+
+  /* A sent message rises out of the prompt box, which glides from the middle of the start page to its place below. */
+  .asked.sent {
+    animation: lantern-arrive 0.55s var(--ease) backwards;
+    --lift: 64px;
+  }
+  .dock .composer {
+    animation: lantern-dock 0.7s var(--ease) backwards;
+  }
+  .answered.live > *,
+  .change {
+    animation: lantern-arrive 0.45s var(--ease) backwards;
+  }
+  /* The last word is lit while more are coming. */
+  .prose:has(+ .working:last-child) > :is(p, h1, h2, h3, h4):last-child::after,
+  .prose:has(+ .working:last-child) > :is(ul, ol):last-child > li:last-child::after {
+    display: inline-block;
+    width: 0.5em;
+    height: 0.72em;
+    margin-left: 0.28em;
+    border-radius: 0.25em 0.25em 1px 1px;
+    background: var(--accent);
+    animation: pulse 0.8s steps(8) infinite alternate;
+    content: '';
+  }
+
+  /* Windows and lists come forward from the page. */
+  .dialog,
+  .popup {
+    transition:
+      transform 0.28s var(--ease),
+      opacity 0.2s ease;
+  }
+  .dialog::backdrop {
+    transition: opacity 0.25s ease;
+  }
+  @starting-style {
+    .dialog[open] {
+      transform: translateY(var(--lift)) scale(0.97);
+      opacity: 0;
+    }
+    .popup:popover-open {
+      transform: scale(0.97);
+      opacity: 0;
+    }
+    .dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
+  .files {
+    animation: lantern-from-right 0.4s var(--ease) backwards;
+  }
+  .sidebar {
+    animation: lantern-from-left 0.4s var(--ease) backwards;
+  }
+  .banner {
+    animation: lantern-arrive 0.35s var(--ease) backwards;
+  }
+
+  /* What is pressed gives way a little. */
+  :is(.button, .icon-button, .pill, .send, .card, .modes button):not(:disabled) {
+    transition: transform 0.18s var(--ease);
+  }
+  :is(.button, .pill, .modes button):active:not(:disabled) {
+    transform: scale(0.965);
+  }
+  :is(.icon-button, .send):active:not(:disabled) {
+    transform: scale(0.9);
+  }
+  .card:active:not(:disabled) {
+    transform: scale(0.99);
+  }
+  .modes button[aria-checked='true'] {
+    animation: lantern-light-up 0.4s var(--ease) backwards;
+  }
+
+  /* It rests when nothing was touched for a while, and while a picture or video needs the graphics card. */
+  .lantern.rest .lantern-sway,
+  :scope[data-making] .lantern .lantern-sway {
+    animation-play-state: paused, running;
+  }
+  /* Then only small lights go on, a few times a second. */
+  :scope[data-making] .lantern .lantern-sway {
+    animation-play-state: paused;
+  }
+  :scope[data-making] :is(.dot.live, .lamp b, progress:indeterminate, .browser-view) {
+    animation-timing-function: steps(4);
+  }
+  :scope[data-making] .arch.busy .arch-fill path {
+    animation-duration: 8s;
+  }
+
+  :scope[data-waiting] .arch.busy .arch-fill path {
+    animation: none;
+  }
+
+  /* Calm: things fade, and nothing travels. */
+  :scope[data-effects='calm'] {
+    --lift: 0px;
+  }
+  :scope[data-effects='calm'] .asked.sent {
+    --lift: 0px;
+  }
+  :scope[data-effects='calm'] :is(.lantern .lantern-sway, .dock .composer, .files, .sidebar, .modes button) {
+    animation: none;
+  }
+  :scope[data-effects='calm'] :is(.light, .button, .icon-button, .pill, .send, .card) {
+    transition-property: opacity, visibility;
+  }
+  :scope[data-effects='calm'] .unveil.open .slats {
+    animation: lantern-fade 0.8s ease forwards;
+  }
+  :scope[data-effects='calm'] .slats i {
+    animation: none;
+  }
+  :scope[data-effects='calm'] .lamp b {
+    animation-name: pulse;
+  }
+  :scope[data-effects='off'] .unveil .slats {
+    display: none;
+  }
+  :scope[data-effects='off'] .unveil > :first-child {
+    opacity: 1;
+  }
+}
+
+@keyframes lantern-arrive {
+  from {
+    transform: translateY(var(--lift));
+    opacity: 0;
+  }
+}
+
+@keyframes lantern-dock {
+  from {
+    transform: translateY(calc(380px - 85vh));
+  }
+}
+
+@keyframes lantern-from-right {
+  from {
+    transform: translateX(36px);
+    opacity: 0;
+  }
+}
+
+@keyframes lantern-from-left {
+  from {
+    transform: translateX(-28px);
+    opacity: 0;
+  }
+}
+
+@keyframes lantern-light-up {
+  from {
+    transform: scale(0.9);
+    opacity: 0.3;
+  }
+}
+
+@keyframes lantern-fade {
+  to {
+    opacity: 0;
+  }
+}

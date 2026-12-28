@@ -211,7 +211,8 @@ test('a removed service leaves the list, and its model is no longer used', { ski
   await button('Models').first().click()
   await button('Remove Faraway').click()
   await button('Remove').last().click()
-  await page.getByText('Faraway').first().waitFor({ state: 'detached' })
+  // What it cost this month is still counted, under Spending.
+  await page.getByText('Faraway', { exact: true }).waitFor({ state: 'detached' })
   await button('New chat').click()
   assert.match(await model().innerText(), /Small/)
 })

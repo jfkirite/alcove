@@ -20,18 +20,24 @@ import { describeWrite, listInside, locate, openInside, readInside, writeInside 
 import { aboutCall, callMcp, mcpTools } from './mcp.ts'
 import { generate, LONGEST, mediaFile, saveImage } from './media.ts'
 import type { Tell } from './progress.ts'
-import { decodeEntities, guardedGet, isHere, pageText } from './net.ts'
+import { isHere } from './net.ts'
 import { gitCommit, runCommand, runOutside, type CommandResult } from './sandbox.ts'
 import { hasBrowser, sandboxState } from './system.ts'
+import { weather, webFetch, webSearch, type Searches } from './web.ts'
 
 /** With Full access: the one real place a file step may touch, which is what the user was shown. */
 type Spot = { path: string; away: boolean }
 type Ctx = {
+  chat: string
   place: Place
   target?: Target
   app?: App
   spot?: Spot
   signal: AbortSignal
+  /** The tools this answer can use, and what it searched for so far. */
+  tools?: string[]
+  searches?: Searches
+  code?: boolean
   say: Tell
   delegate: (task: string, title: string) => Promise<string>
 }
@@ -61,93 +67,6 @@ const clip = (s: string, n = LIMIT) => (s.length > n ? `${s.slice(0, n)}\n[cut: 
 const shot = (b: Buffer | string): string =>
   saveImage(`data:image/jpeg;base64,${typeof b === 'string' ? b : b.toString('base64')}`)
 
-async function getJson(url: string, signal: AbortSignal) {
-  const p = await guardedGet(url, { signal })
-  if (p.status !== 200) throw new Error(`status ${p.status}`)
-  return JSON.parse(p.body.toString())
-}
-type Hit = { title: string; url: string; note: string; from: string }
-const plain = (s: string) =>
-  decodeEntities(String(s ?? '').replace(/<[^>]+>/g, ''))
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 260)
-
-export async function webSearch(q: string, signal: AbortSignal): Promise<string> {
-  const e = encodeURIComponent(q)
-  if (settings().searxngUrl) {
-    const r = await fetch(`${settings().searxngUrl}/search?q=${e}&format=json`, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-    })
-    if (!r.ok) throw new Error(`SearXNG answered ${r.status}. Its settings must list "json" under search formats.`)
-    const j = (await r.json()) as { results: { title: string; url: string; content: string }[] }
-    return (
-      j.results
-        .slice(0, 8)
-        .map(x => `- ${plain(x.title)}\n  ${x.url}\n  ${plain(x.content)}`)
-        .join('\n') || 'No results.'
-    )
-  }
-  const sources: Promise<Hit[]>[] = [
-    getJson(
-      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${e}&format=json&srlimit=4`,
-      signal,
-    ).then(j =>
-      j.query.search.map((x: { title: string; snippet: string }) => ({
-        title: x.title,
-        url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(x.title.replace(/ /g, '_')),
-        note: x.snippet,
-        from: 'Wikipedia',
-      })),
-    ),
-    getJson(`https://hn.algolia.com/api/v1/search?query=${e}&tags=story&hitsPerPage=4`, signal).then(j =>
-      j.hits
-        .filter((x: { url?: string }) => x.url)
-        .map((x: { title: string; url: string; points: number; created_at: string }) => ({
-          title: x.title,
-          url: x.url,
-          note: `${x.points} points, ${x.created_at.slice(0, 10)}`,
-          from: 'Hacker News',
-        })),
-    ),
-    getJson(
-      `https://api.stackexchange.com/2.3/search/advanced?q=${e}&site=stackoverflow&pagesize=3&order=desc&sort=relevance`,
-      signal,
-    ).then(j =>
-      j.items.map((x: { title: string; link: string; is_answered: boolean }) => ({
-        title: x.title,
-        url: x.link,
-        note: x.is_answered ? 'answered' : 'no accepted answer',
-        from: 'Stack Overflow',
-      })),
-    ),
-    getJson(`https://api.github.com/search/repositories?q=${e}&per_page=3`, signal).then(j =>
-      j.items.map((x: { full_name: string; html_url: string; description: string; stargazers_count: number }) => ({
-        title: x.full_name,
-        url: x.html_url,
-        note: `${x.description ?? ''} (${x.stargazers_count} stars)`,
-        from: 'GitHub',
-      })),
-    ),
-  ]
-  const done = await Promise.allSettled(sources)
-  signal.throwIfAborted()
-  const hits = done.flatMap(d => (d.status === 'fulfilled' ? d.value : []))
-  const tail =
-    '\nThese come from Wikipedia, Hacker News, Stack Overflow and GitHub only. For news, shopping or anything else, open a search site with browser_open, or fetch a known address with web_fetch.'
-  return (
-    (hits.map(h => `- ${plain(h.title)} [${h.from}]\n  ${h.url}\n  ${plain(h.note)}`).join('\n') || 'No results.') +
-    tail
-  )
-}
-export async function webFetch(url: string, signal: AbortSignal): Promise<string> {
-  const p = await guardedGet(/^https?:/i.test(url) ? url : 'https://' + url, { signal })
-  if (!/text|json|xml|javascript/.test(p.type) && p.type)
-    throw new Error(`That address is a file of type ${p.type}, not a readable page.`)
-  const raw = p.body.toString('utf8')
-  return `Address: ${p.url}\nStatus: ${p.status}\n\n${clip(/html/.test(p.type) ? await pageText(raw, p.url) : raw)}`
-}
-
 /** Where a file tool looks: in the folder of the chat, or with Full access at one place anywhere. */
 const at = (a: Args, c: Ctx): [folder: string, path: string] =>
   c.spot ? ['/', c.spot.path] : [c.place.folder, String(a.path ?? '')]
@@ -172,33 +91,50 @@ export const TOOLS: Record<string, Def> = {
   web_search: {
     group: 'web',
     outside: true,
-    description: 'Search the web. Returns titles, addresses and short notes.',
-    params: { query: str('What to search for') },
+    description: 'Search the web for what is new or what you do not know.',
+    params: { query: str('A few key words, names first') },
     required: ['query'],
-    run: async (a, c) => ({ text: await webSearch(String(a.query), c.signal) }),
+    run: async (a, c) => ({
+      text: await webSearch(String(a.query), { signal: c.signal, tools: c.tools, before: c.searches, code: c.code }),
+    }),
   },
   web_fetch: {
     group: 'web',
     outside: true,
     description: 'Read a public web page as text.',
-    params: { url: str('Full address') },
+    params: {
+      url: str('Full address'),
+      part: int('Which part of a long page, default 1'),
+      find: str('Show only the places on the page with this word'),
+    },
     required: ['url'],
-    run: async (a, c) => ({ text: await webFetch(String(a.url), c.signal) }),
+    run: async (a, c) => ({
+      text: await webFetch(String(a.url), { signal: c.signal, tools: c.tools, part: a.part, find: a.find }),
+    }),
+  },
+  weather: {
+    group: 'web',
+    outside: true,
+    description:
+      'The weather and the local time in one place, now and for 7 days. If no place was named, ask the user.',
+    params: { place: str('Town, and country if known') },
+    required: ['place'],
+    run: async (a, c) => ({ text: await weather(String(a.place), c.signal) }),
   },
   browser_open: {
     group: 'browser',
     outside: true,
-    description: 'Open a page in your own Chrome window, for pages that need clicking or scripts.',
+    description: 'Open a page in your own browser, for pages that need clicking or scripts. The user can see it.',
     params: { url: str('Full address') },
     required: ['url'],
-    run: async a => ({ text: clip(await browserOpen(String(a.url))) }),
+    run: async (a, c) => ({ text: clip(await browserOpen(c.chat, String(a.url), c.signal)) }),
   },
   browser_read: {
     group: 'browser',
     outside: true,
-    description: 'Read the current browser page again, with numbered controls.',
+    description: 'Read the page that is open in the browser, with numbered controls. The user may have opened it.',
     params: {},
-    run: async () => ({ text: clip(await browserRead()) }),
+    run: async (_a, c) => ({ text: clip(await browserRead(c.chat, c.signal)) }),
   },
   browser_click: {
     group: 'browser',
@@ -207,32 +143,34 @@ export const TOOLS: Record<string, Def> = {
     description: 'Click a numbered control on the browser page.',
     params: { control: int('Number from the controls list'), reason: str('What this click does') },
     required: ['control', 'reason'],
-    run: async (a, c) => ({ text: clip(await browserClick(c.target ?? (await browserTarget(a.control)))) }),
+    run: async (a, c) => {
+      const target = c.target ?? (await browserTarget(c.chat, a.control))
+      return { text: clip(await browserClick(c.chat, target, c.signal)) }
+    },
   },
   browser_type: {
     group: 'browser',
     outside: true,
     risky: true,
-    description: 'Type into a numbered control. Never for sign-in or payment fields.',
+    description: 'Type into a numbered control, or pick from a list by its words. Never for sign-in or payment fields.',
     params: {
       control: int('Number from the controls list'),
       text: str('Text to type'),
       press_enter: bool('Press Enter afterwards'),
     },
     required: ['control', 'text'],
-    run: async (a, c) => ({
-      text: clip(
-        await browserType(c.target ?? (await browserTarget(a.control)), String(a.text), a.press_enter === true),
-      ),
-    }),
+    run: async (a, c) => {
+      const target = c.target ?? (await browserTarget(c.chat, a.control))
+      return { text: clip(await browserType(c.chat, target, String(a.text), a.press_enter === true, c.signal)) }
+    },
   },
   browser_look: {
     group: 'browser',
     outside: true,
     description: 'Take a picture of the browser page and look at it.',
     params: {},
-    run: async () => {
-      const f = shot(await browserScreenshot())
+    run: async (_a, c) => {
+      const f = shot(await browserScreenshot(c.chat, c.signal))
       return { text: 'Picture of the browser page is attached.', media: [f] }
     },
   },
@@ -489,7 +427,7 @@ const gitAuthor = async () => {
 }
 export const sockets = { proxy: '', model: '' }
 
-export type Switches = { web?: boolean; desktop?: boolean }
+export type Switches = { web?: boolean; desktop?: boolean; /** Chat can make pictures. */ picture?: boolean }
 /** What OpenAI takes in one request. */
 const MOST_TOOLS = 128
 /** The connected tools that fit beside the conversation: at most a third of the context, taken from each connection in turn. */
@@ -534,7 +472,12 @@ export function toolsFor(
   if (!sandboxState().ok) g.delete('command')
   if (!hasBrowser()) g.delete('browser')
   const names = Object.entries(TOOLS)
-    .filter(([n, d]) => g.has(d.group) || (full && n === 'run_command')) // which then needs no sandbox
+    .filter(
+      ([n, d]) =>
+        g.has(d.group) ||
+        (full && n === 'run_command') || // which then needs no sandbox
+        (sw.picture && n === 'generate_image'),
+    )
     .map(([n]) => n)
   return mode === 'chat' ? names : [...names, ...connectedTools(context, MOST_TOOLS - names.length)]
 }
@@ -591,6 +534,7 @@ export async function examine(
   a: Args,
   place: Place,
   spot?: Spot,
+  chat = '',
 ): Promise<{ about: About; target?: Target; app?: App; media?: string[] }> {
   const away = spot?.away ? [{ label: 'Place', value: "Outside this chat's folder" }] : []
   if (spot && !CHANGES.includes(name))
@@ -650,12 +594,12 @@ export async function examine(
     }
   }
   if (name === 'browser_click' || name === 'browser_type') {
-    const t = await browserTarget(a.control)
+    const t = await browserTarget(chat, a.control)
     return {
       target: t,
       about: [
         { label: name === 'browser_click' ? 'Clicks' : 'Types into', value: t.label },
-        { label: 'On page', value: t.url },
+        { label: 'On page', value: t.url.slice(0, 300) }, // the website comes first, and the buttons have to stay in sight
         ...(t.link ? [{ label: 'Leads to', value: t.link }] : []),
       ],
     }

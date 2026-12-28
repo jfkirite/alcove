@@ -7,6 +7,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { acp, asArgs, cut, ended, finish, kill, NotSignedIn, planner, signedOut, streamer, wordsOnly } from './acp.ts'
 import type { ToolPart } from './acp.ts'
+import { recordFiles } from './activity.ts'
 import { loosen } from './admin.ts'
 import { DATA, harnessDir, settings } from './config.ts'
 import type { Message, Part } from './db.ts'
@@ -16,6 +17,7 @@ import { mediaFile } from './media.ts'
 import { findGit, sandboxedProgram, tidyGit } from './sandbox.ts'
 import { claudePath, hermesReady, noSandbox, sandboxState, which } from './system.ts'
 import { sockets } from './tools.ts'
+import { undoable } from './undo.ts'
 
 /** 'alcove' is the built-in agent. The others are named below, or were added by the user. */
 export type HarnessId = string
@@ -325,18 +327,26 @@ async function mayStart(run: Run, { id, name }: Harness, reads: string[]): Promi
   }
 }
 
+/** What these agents do in the folder of the chat can be undone together, because only they know their single steps. */
+const watched = (run: Run, work: () => Promise<void>) =>
+  undoable(run, run.place, { notes: ['agent'], say: t => t && run.status(t) }, work, (id, files) =>
+    recordFiles(run, id, files, true),
+  )
+
 export async function runHarness(id: HarnessId, run: Run, history: Message[], model: string) {
   run.tainted = true
   const h = harnesses().find(x => x.id === id)!,
     asked = history.at(-1)!.parts,
     prompt = transcript(history)
   try {
+    run.agent = h.name
+    run.other = true
     if (id === 'hermes') return await hermes(run, asked, prompt, model)
     loosen() // the others have the user's own rights
-    if (id === 'claude-code') return await claudeCode(run, asked, prompt)
+    if (id === 'claude-code') return await watched(run, () => claudeCode(run, asked, prompt))
     // What an agent the user added reads is not known, so it could be any of them.
     if (!(await mayStart(run, h, READS[id] ?? Object.values(READS).flat()))) return
-    if (id === 'codex') return await codex(run, asked, prompt)
+    if (id === 'codex') return await watched(run, () => codex(run, asked, prompt))
     const k = KNOWN.find(x => x.id === id)
     run.status(`Sending this chat to ${h.name} (${k?.company ? `${k.company} cloud` : SERVICE})`)
     const [command, ...args] = k
@@ -344,7 +354,7 @@ export async function runHarness(id: HarnessId, run: Run, history: Message[], mo
       : ['/usr/bin/bash', '-c', `exec ${h.command}`]
     fs.mkdirSync(START, { recursive: true, mode: 0o500 })
     const program = { name: h.name, command, args, cwd: run.place.folder, start: START, env: env() }
-    await acp(run, { ...program, asked, offerSignIn: !k }, prompt)
+    await watched(run, () => acp(run, { ...program, asked, offerSignIn: !k }, prompt))
   } catch (e) {
     if (!(e instanceof NotSignedIn) || run.ctl.signal.aborted) throw e
     run.add({
@@ -427,8 +437,9 @@ async function hermes(run: Run, asked: Part[], prompt: string, model: string) {
       env: { HERMES_HOME: '/home/agent/.hermes', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' },
     },
   )
+  const program = { name: 'Hermes Agent', command: p.command, args: p.args, cwd: '/workspace', boxed: true }
   try {
-    await acp(run, { name: 'Hermes Agent', command: p.command, args: p.args, cwd: '/workspace', boxed: true }, prompt)
+    await watched(run, () => acp(run, program, prompt))
   } finally {
     fs.rmSync(config, { force: true })
     const note = await tidyGit(run.place.folder, before, sockets.proxy)

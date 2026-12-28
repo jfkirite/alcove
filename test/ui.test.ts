@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
+import { LOOKS, type LookId } from '../server/looks.ts'
 import { inspect } from './ui-inspect.ts'
 
 const root = path.resolve(import.meta.dirname, '..')
@@ -27,6 +28,7 @@ let browser: Browser
 let page: Page
 const faults: string[] = []
 
+const SLOW = 'One word after the other, until the whole reply is there.'
 /** Long enough to show whether its end can be seen before it is allowed. */
 const CHANGE = `echo ${'one-of-many-packages '.repeat(31)}&& echo the end`
 /** A stand-in for the language model. */
@@ -48,6 +50,11 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse) {
   } else if (asked.includes('TIDY')) {
     const input = JSON.stringify({ path: 'Photos/2024', control: 'all of it', element: 'and below', force: true })
     send({ tool_calls: [{ index: 0, id: 't', function: { name: 'box__delete_folder', arguments: input } }] })
+  } else if (asked.includes('SLOW')) {
+    for (const word of SLOW.match(/\S+\s*/g)!) {
+      send({ content: word })
+      await new Promise(ok => setTimeout(ok, 120))
+    }
   } else send({ content: 'Hello **there**.\n\n```js\nconst a = 1\n```' })
   res.end('data: [DONE]\n\n')
 }
@@ -254,8 +261,30 @@ test('a character that can not be seen is marked, and the marks are explained', 
   await button('Decline').click()
   await page.getByText('All done.').nth(1).waitFor()
 })
-/** Measures what is on screen in wide and narrow windows, light and dark. */
+const looks = Object.keys(LOOKS) as LookId[]
+const worn = () => page.locator('html').getAttribute('data-look')
+/** Puts on another look without leaving what is on screen: the choice itself, or the next setting that is saved. */
+const wear = async (look: LookId) => {
+  if ((await worn()) === look) return
+  await set({ look })
+  await page.evaluate(look => {
+    const chosen = document.querySelector<HTMLElement>(`[data-taste=${look}]`)
+    const details = [...document.querySelectorAll('button')].find(b => b.innerText === 'Details')
+    ;(chosen ?? details)!.click()
+  }, look)
+  assert.ok(await until(async () => (await worn()) === look), look)
+  if (await page.getByRole('radiogroup', { name: 'Look' }).count()) return
+  await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText === 'Details')!.click())
+}
+/** Measures what is on screen in all looks, wide and narrow windows, light and dark. */
 const measure = async (where: string) => {
+  for (const look of looks) {
+    await wear(look)
+    await measureLook(`${where} in ${look}`)
+  }
+  await wear('tide')
+}
+const measureLook = async (where: string) => {
   const problems: string[] = []
   for (const colorScheme of ['light', 'dark'] as const)
     for (const [width, height] of [
@@ -431,11 +460,272 @@ test('settings save as you go, and a wrong value is explained and not stored', {
   await page.getByText('Service addresses must be on this computer').waitFor()
   assert.match((await settings()).externalUrl, /127\.0\.0\.1/)
   await page.getByLabel('Other model server').fill((await settings()).externalUrl)
-  await page.getByRole('combobox', { name: 'Theme' }).click()
+  await page.getByRole('combobox', { name: 'Light or dark' }).click()
   await page.getByRole('option', { name: 'Light' }).click()
   assert.ok(await until(async () => (await page.locator('html').getAttribute('data-theme')) === 'light'))
-  await page.getByRole('combobox', { name: 'Theme' }).click()
+  await page.getByRole('combobox', { name: 'Light or dark' }).click()
   await page.getByRole('option', { name: 'Match the computer' }).click()
+})
+test('everyone who never chose has the look Tide, and only that one is loaded', { skip }, async () => {
+  // The stored settings of this test are from a version without looks.
+  const asked: string[] = []
+  const note = (r: { url(): string }) => asked.push(new URL(r.url()).pathname)
+  const loaded = (look: LookId) => asked.some(p => p.startsWith(`/assets/${look}-`))
+  page.on('request', note)
+  await page.reload()
+  await page.getByLabel('Message').waitFor()
+  assert.equal(await worn(), 'tide')
+  assert.deepEqual(looks.filter(loaded), ['tide'])
+
+  // Another look comes when it is picked, and a reply that is being written goes on.
+  await button('New chat').click()
+  await mode('Chat')
+  await page.getByLabel('Message').fill('SLOW please')
+  await page.keyboard.press('Enter')
+  await page.getByText('Working', { exact: true }).waitFor()
+  await button('Settings').click()
+  const choice = page.getByRole('radiogroup', { name: 'Look' })
+  await choice.getByRole('radio', { name: /^Rooms/ }).click()
+  assert.ok(await until(async () => (await worn()) === 'rooms'))
+  assert.deepEqual(looks.filter(loaded), ['tide', 'rooms'])
+  assert.equal((await settings()).look, 'rooms')
+  await page.getByTitle('SLOW please', { exact: true }).click()
+  await page.locator('.turning').waitFor()
+  await page.getByText(SLOW).waitFor()
+  await page.locator('.turning').waitFor({ state: 'detached' })
+
+  await button('Settings').click()
+  await choice.getByRole('radio', { name: /^Rooms/ }).focus()
+  await page.keyboard.press('ArrowLeft')
+  assert.ok(await until(async () => (await worn()) === 'lantern'), 'arrow keys choose too')
+  page.off('request', note)
+})
+test('nothing is drawn before the chosen look is there', { skip }, async () => {
+  await set({ look: 'lantern', theme: 'light' })
+  const [day] = LOOKS.lantern
+  const asked: string[] = []
+  let go = () => {}
+  const held = new Promise<void>(ok => (go = ok))
+  await page.route('**/assets/*', async r => {
+    const name = new URL(r.request().url()).pathname.slice(8)
+    asked.push(name)
+    if (name.startsWith('lantern-')) await held
+    await r.continue()
+  })
+  await page.goto(BASE, { waitUntil: 'commit' })
+  assert.ok(await until(async () => asked.some(n => n.startsWith('lantern-'))))
+  await page.waitForTimeout(200)
+  assert.equal(await worn(), 'lantern')
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
+  assert.equal(await page.locator('#root > *').count(), 0)
+  assert.equal(await page.evaluate(ground), day, 'the empty window has the colour of the look')
+  let answer = () => {}
+  const settled = new Promise<void>(ok => (answer = ok))
+  await page.route('**/api/state', r => settled.then(() => r.continue()))
+  go()
+  await page.getByText('Opening', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(ground), day, 'it stays light, on a computer that is set to dark')
+  answer()
+  await page.getByLabel('Message').waitFor()
+  assert.ok(!asked.some(n => /^(tide|rooms)-/.test(n)), 'the others stay away')
+  await page.unroute('**/api/state')
+  await page.unroute('**/assets/*')
+  await set({ look: 'tide', theme: 'system' })
+  await page.reload()
+})
+/** The colour behind everything, as in server/looks.ts. */
+const ground = () => {
+  const [r, g, b] = getComputedStyle(document.body).backgroundColor.match(/\d+/g)!
+  return `#${[r, g, b].map(n => Number(n).toString(16).padStart(2, '0')).join('')}`
+}
+test('a look keeps to itself, and the empty window has its colour', { skip }, async () => {
+  for (const look of looks) {
+    await wear(look)
+    for (const [i, colorScheme] of (['light', 'dark'] as const).entries()) {
+      await page.emulateMedia({ colorScheme })
+      assert.equal(await page.evaluate(ground), LOOKS[look][i], `${look} in ${colorScheme}`)
+    }
+    const dir = path.join(root, 'web/src/looks', look)
+    for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.css'))) {
+      const css = fs.readFileSync(path.join(dir, f), 'utf8')
+      for (const [, name] of css.matchAll(/@keyframes ([\w-]+)/g))
+        assert.ok(name.startsWith(`${look}-`), `${f}: ${name}`)
+      // Whatever stands at the left edge applies to every look.
+      const free = css.match(/^[^\s@/}].*\{$/gm) ?? []
+      if (f === 'preview.css') assert.deepEqual(free, [`.${look}-preview {`])
+      else assert.deepEqual(free, [], f)
+    }
+  }
+  await wear('tide')
+})
+test('a look that could not be loaded comes when it is picked once more', { skip }, async () => {
+  const assets = '**/assets/rooms-*'
+  await page.route(assets, r => r.abort())
+  await page.reload() // so that no look is there yet
+  await button('Settings').click()
+  const rooms = page.getByRole('radio', { name: /^Rooms/ })
+  await rooms.click()
+  await page.getByText('This look could not be loaded.').waitFor()
+  assert.equal(await worn(), 'tide')
+  await page.unroute(assets)
+  await rooms.click()
+  assert.ok(await until(async () => (await worn()) === 'rooms'))
+  await wear('tide')
+  await button('Dismiss').click()
+})
+test('the window comes to rest while a question waits', { skip }, async () => {
+  await set({ effects: 'full' })
+  await page.reload()
+  await button('New chat').click()
+  await mode('Agent')
+  await page.getByLabel('Message').fill('COMMAND please')
+  await page.keyboard.press('Enter')
+  await page.locator('.tool.waiting').waitFor()
+  for (const look of looks) {
+    await wear(look)
+    const forever = await page.evaluate(() =>
+      document
+        .getAnimations()
+        .filter(a => a.playState === 'running' && a.effect!.getTiming().iterations === Infinity)
+        .map(a => (a as CSSAnimation).animationName),
+    )
+    // The light of Lantern stands still on its own, once nothing was touched for a while.
+    assert.deepEqual(
+      [...new Set(forever)].filter(n => n !== 'lantern-sway'),
+      [],
+      look,
+    )
+  }
+  await wear('tide')
+  await page.locator('.tool.waiting').getByRole('button', { name: 'Decline' }).click()
+  await page.getByText('All done.').last().waitFor()
+  await set({ effects: 'auto' })
+  await page.reload()
+  await page.getByLabel('Message').waitFor()
+})
+test('on Calm, what goes on while the AI works is drawn in steps', { skip }, async () => {
+  await set({ effects: 'calm' })
+  await page.reload()
+  await page.getByLabel('Message').waitFor()
+  for (const look of looks) {
+    await button('New chat').click()
+    await mode('Chat')
+    await wear(look)
+    await page.getByLabel('Message').fill(`SLOW please, in ${look}`)
+    await page.keyboard.press('Enter')
+    await page.locator('.working').waitFor()
+    const smooth = await page.evaluate(() =>
+      document
+        .getAnimations()
+        .filter(a => a.playState === 'running' && a.effect!.getTiming().iterations === Infinity)
+        .filter(a => !(a.effect as KeyframeEffect).getKeyframes()[0].easing.startsWith('steps'))
+        .map(a => (a as CSSAnimation).animationName),
+    )
+    assert.deepEqual(smooth, [], look)
+    await page.getByText(SLOW).waitFor()
+  }
+  await wear('tide')
+  await set({ effects: 'auto' })
+  await page.reload()
+  await page.getByLabel('Message').waitFor()
+})
+test('a low window shows all of the sidebar, and the whole end of a chat', { skip }, async () => {
+  await page.getByTitle('Kite picture', { exact: true }).click()
+  await button('Try again').waitFor()
+  for (const look of looks) {
+    await wear(look)
+    for (const width of [1280, 700]) {
+      await page.setViewportSize({ width, height: 480 })
+      await page.waitForTimeout(150)
+      const end = await page.locator('.scroll').evaluate(s => {
+        s.scrollTop = s.scrollHeight
+        return (
+          s.getBoundingClientRect().bottom - s.querySelector('.turn-tools:last-child')!.getBoundingClientRect().bottom
+        )
+      })
+      assert.ok(end >= 14, `the buttons stand clear of the fade in ${look} at ${width}: ${end}`)
+      if (width === 700) await button('Show sidebar').click()
+      await page.locator('.sidebar').waitFor()
+      const quit = button(/^Quit .* free its memory$/)
+      await quit.scrollIntoViewIfNeeded()
+      const [bottom, more] = await quit.evaluate(e => [
+        e.getBoundingClientRect().bottom,
+        document.documentElement.scrollHeight - innerHeight,
+      ])
+      assert.ok(bottom <= 480, `Quit can be reached in ${look} at ${width}: ${bottom}`)
+      assert.equal(more, 0, `the window itself does not scroll in ${look} at ${width}`)
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 820 })
+  await wear('tide')
+})
+test('a word that was found or copied can be read on the colour below it', { skip }, async () => {
+  await page.getByLabel('Find a chat').fill('green hills')
+  await page.locator('.found-place', { hasText: 'You:' }).click()
+  await page.waitForFunction(() => CSS.highlights.get('found')?.size)
+  const weak: string[] = []
+  for (const look of looks) {
+    await wear(look)
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      const list = await page.evaluate(() => {
+        const paint = new OffscreenCanvas(1, 1).getContext('2d')!
+        /** How bright these colours are, painted one over the other. */
+        const light = (...colours: string[]) => {
+          for (const c of colours) {
+            paint.fillStyle = c
+            paint.fillRect(0, 0, 1, 1)
+          }
+          const [r, g, b] = [...paint.getImageData(0, 0, 1, 1).data].map(v =>
+            v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4,
+          )
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        const asked = document.querySelector('.asked')!
+        const copy = document.querySelector('.turn.mine .turn-actions .button')!
+        copy.classList.add('copied')
+        const place = document.querySelector<HTMLElement>('.app[data-mode], .main[data-mode]')!
+        const was = place.dataset.mode
+        const out: string[] = []
+        for (const mode of ['chat', 'code', 'image', 'video', 'agent']) {
+          place.dataset.mode = mode
+          const page = getComputedStyle(document.body).backgroundColor
+          const found = getComputedStyle(asked.querySelector('p')!, '::highlight(found)')
+          for (const [what, word, ...ground] of [
+            ['found', found.color, page, getComputedStyle(asked).backgroundColor, found.backgroundColor],
+            ['copied', getComputedStyle(copy).color, page, getComputedStyle(copy, '::before').backgroundColor],
+          ]) {
+            const [a, b] = [light(word), light(...ground)]
+            const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+            if (ratio < 4.5) out.push(`${what} in ${mode}: ${ratio.toFixed(2)}`)
+          }
+        }
+        place.dataset.mode = was
+        copy.classList.remove('copied')
+        return out
+      })
+      weak.push(...list.map(w => `${look}, ${colorScheme}: ${w}`))
+    }
+  }
+  await wear('tide')
+  await button('Clear the search').click()
+  assert.deepEqual(weak, [])
+})
+test('effects follow the computer until one is chosen', { skip }, async () => {
+  const now = () => page.locator('html').getAttribute('data-effects')
+  const effects = page.getByRole('radiogroup', { name: 'Effects' })
+  await button('Settings').click()
+  assert.equal(await now(), 'off', 'this browser asks for less motion')
+  await effects.getByRole('radio', { name: /^Full/ }).click()
+  assert.ok(await until(async () => (await now()) === 'full'))
+  assert.equal((await settings()).effects, 'full')
+  await effects.getByRole('radio', { name: /^Full/ }).focus()
+  await page.keyboard.press('ArrowRight')
+  assert.ok(await until(async () => (await now()) === 'calm'))
+  await set({ effects: 'auto' })
+  await page.reload()
+  await page.getByLabel('Message').waitFor()
+  assert.equal(await now(), 'off')
 })
 test('a flow can be made and deleted', { skip }, async () => {
   await button('Flows').click()
@@ -477,21 +767,138 @@ test('a video that is being made shows how far it is and how long it takes', { s
   await page.getByLabel('Message').fill('Boats')
   await page.keyboard.press('Enter')
   await page.getByText('About 9 minutes left').waitFor()
-  await page.getByText('34%').waitFor()
+  await page.locator('.percent', { hasText: '34%' }).waitFor()
   await page.getByText(/First time on this computer/).waitFor()
-  const problems: string[] = []
-  for (const [width, height] of [
-    [400, 760],
-    [1280, 820],
-  ]) {
-    await page.setViewportSize({ width, height })
-    await page.waitForTimeout(150)
-    problems.push(...(await page.evaluate(inspect)))
-    if (process.env.ALCOVE_SHOTS) await page.screenshot({ path: `${process.env.ALCOVE_SHOTS}/bar-${width}.png` })
-  }
-  assert.deepEqual(problems, [])
+  await measure('video being made')
   await button('New chat').click()
   for (const u of ['send', 'chats/c', 'runs/r/events', 'estimate']) await page.unroute(`**/api/${u}`)
+})
+test('the browser panel fits in every size, whatever it has to say', { skip }, async () => {
+  assert.equal(await button('Browser').count(), 0, 'an ordinary browser window has no such panel')
+  const context = page.context()
+  const p = await context.newPage()
+  p.setDefaultTimeout(5000)
+  // Stands in for the app window: it says what the page is like, and keeps what the interface tells it.
+  await p.addInitScript(() => {
+    const w = window as unknown as {
+      told: { do: string; box?: object }[]
+      hear: (n: object) => void
+      alcoveBrowser: object
+    }
+    w.told = []
+    w.alcoveBrowser = {
+      tell: (what: { do: string }) => w.told.push(what),
+      listen: (hear: (n: object) => void) => ((w.hear = hear), () => {}),
+    }
+  })
+  await p.route('**/api/state', async r => r.fulfill({ json: { ...(await (await r.fetch()).json()), browser: true } }))
+  const tool = { type: 'tool', id: 't', args: {}, state: 'done', result: 'x' }
+  const open = { ...tool, name: 'browser_open', args: { url: 'https://shop.example/' } }
+  const about = [
+    { label: 'Clicks', value: 'button "Add to basket"' },
+    { label: 'On page', value: `https://shop.example/${'long-'.repeat(30)}` },
+  ]
+  const asking = {
+    ...tool,
+    id: 'q',
+    name: 'browser_click',
+    args: { control: 1, reason: 'Buy it' },
+    state: 'waiting',
+    about,
+  }
+  const yours = {
+    ...tool,
+    id: 'h',
+    name: 'hand_over',
+    args: { request: 'Please sign in.' },
+    state: 'waiting',
+    needs: 'handover',
+  }
+  let parts: object[] = []
+  const message = (id: string, role: string, p: object[]) => ({ id, chatId: 'c', role, parts: p, created: 1 })
+  const chat = { id: 'c', title: 'Shop', mode: 'agent', created: 1, updated: 1, projectId: '' }
+  await p.route('**/api/send', r => r.fulfill({ json: { chatId: 'c', runId: 'r' } }))
+  await p.route('**/api/chats/c', r => {
+    const messages = [message('1', 'user', [{ type: 'text', text: 'Shop' }]), message('2', 'assistant', parts)]
+    return r.fulfill({ json: { chat, messages, runId: 'r' } })
+  })
+  await p.route('**/api/runs/r/events', r =>
+    r.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ t: 'all', parts })}\n\n` }),
+  )
+  await p.goto(BASE)
+  const problems: string[] = []
+  const look = async (what: string) => {
+    for (const [width, height] of [
+      [1280, 820],
+      [1110, 700],
+      [1000, 700],
+      [400, 760],
+    ])
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await p.emulateMedia({ colorScheme })
+        await p.setViewportSize({ width, height })
+        await p.waitForTimeout(120)
+        problems.push(...(await p.evaluate(inspect)).map(x => `${what} at ${width} in ${colorScheme}: ${x}`))
+        if (process.env.ALCOVE_SHOTS && colorScheme === 'dark')
+          await p.screenshot({ path: `${process.env.ALCOVE_SHOTS}/panel-${what}-${width}.png` })
+      }
+    await p.setViewportSize({ width: 1280, height: 820 })
+    await p.waitForTimeout(120)
+  }
+  const usual = { url: 'https://shop.example/bread', title: 'Bread', loading: false, back: true, forward: false }
+  const say = (chat: string, more: object = {}) =>
+    p.evaluate(n => (window as unknown as { hear: (n: object) => void }).hear(n), {
+      page: { ...usual, chat, problem: '', notice: '', here: true, ...more },
+    })
+  const places = () =>
+    p.evaluate(() => {
+      const { told } = window as unknown as { told: { do: string; chat: string; box?: object }[] }
+      return told.filter(t => t.do === 'place')
+    })
+  await p.getByRole('button', { name: 'Browser', exact: true }).click()
+  await look('empty')
+  await say('', { problem: "shop.example can't be reached. Check the address.", here: false })
+  await look('problem')
+  // With screen control on, one more button has to fit beside the panel.
+  await p.route('**/api/status', async r => r.fulfill({ json: { ...(await (await r.fetch()).json()), desktop: true } }))
+  await p.getByRole('button', { name: 'Stop screen control' }).waitFor()
+  for (const width of [1320, 1200, 1110]) {
+    await p.setViewportSize({ width, height: 820 })
+    const tooWide = await p.evaluate(() => {
+      const bar = document.querySelector('.toolbar')!
+      return bar.scrollWidth - bar.clientWidth
+    })
+    assert.equal(tooWide, 0, `the buttons fit at ${width}`)
+  }
+  await p.unroute('**/api/status')
+  for (const [name, now] of [
+    ['asking', asking],
+    ['yours', yours],
+  ] as const) {
+    parts = [open, now]
+    await p.getByRole('button', { name: 'New chat' }).click()
+    await p.getByRole('radio', { name: 'Agent', exact: true }).click()
+    await p.getByLabel('Message').fill('Shop')
+    await p.keyboard.press('Enter')
+    await p.getByRole('complementary', { name: 'Browser' }).waitFor()
+    await say('c', { loading: true, notice: `The file "${'price-list-'.repeat(12)}.pdf" was not downloaded.` })
+    await look(name)
+  }
+  // The page is taken away for a list that reaches over it, and for the sidebar of a narrow window.
+  await p.setViewportSize({ width: 1000, height: 700 })
+  assert.ok(await until(async () => !!(await places()).at(-1)!.box))
+  assert.equal((await places()).at(-1)!.chat, 'c')
+  await p.getByRole('combobox', { name: 'Which agent does the work' }).focus()
+  await p.keyboard.press('ArrowDown')
+  await p.getByRole('listbox').waitFor()
+  assert.ok(await until(async () => (await places()).at(-1)!.box === null))
+  await p.keyboard.press('Escape')
+  assert.ok(await until(async () => !!(await places()).at(-1)!.box))
+  await p.setViewportSize({ width: 700, height: 700 })
+  await p.getByRole('button', { name: 'Show sidebar' }).click()
+  assert.ok(await until(async () => (await places()).at(-1)!.box === null))
+  await p.close()
+  assert.deepEqual(problems, [])
 })
 test('files attached one right after the other are all kept', { skip }, async () => {
   const file = (n: string) => ({ name: `${n}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`inside ${n}`) })
@@ -502,129 +909,138 @@ test('files attached one right after the other are all kept', { skip }, async ()
   await page.getByLabel('Message').fill('')
 })
 
-test('the first start leads through every step', { skip }, async () => {
-  const sent: Record<string, unknown> = {}
-  let phase = 'new'
-  await page.route('**/api/setup', async r => {
-    const j = await (await r.fetch()).json()
-    j.place = { folder: '/home/sam/.local/share/alcove', usual: '/home/sam/.local/share/alcove' }
-    Object.assign(j.place, { freeGb: phase === 'full' ? 12 : 275, usualFreeGb: 275, fixed: false })
-    j.shortcuts = { can: true, menu: true, oneFile: true }
-    for (const f of j.features) f.why = ''
-    const check = (id: string) => j.checks.find((c: { id: string }) => c.id === id)
-    const libgomp = { ok: false, reason: 'No libgomp.so.1.', command: 'sudo apt install libgomp1', ask: true }
-    Object.assign(check('engine'), phase === 'bare' ? libgomp : { ok: true, command: '' })
-    Object.assign(check('sandbox'), {
-      ok: false,
-      reason: 'Bubblewrap is missing.',
-      command: 'sudo apt install bubblewrap',
-      ask: true,
+for (const wears of looks)
+  test(`the first start leads through every step in ${wears}`, { skip }, async () => {
+    const sent: Record<string, unknown> = {}
+    let phase = 'new'
+    await page.route('**/api/setup', async r => {
+      const j = await (await r.fetch()).json()
+      j.place = { folder: '/home/sam/.local/share/alcove', usual: '/home/sam/.local/share/alcove' }
+      Object.assign(j.place, { freeGb: phase === 'full' ? 12 : 275, usualFreeGb: 275, fixed: false })
+      j.shortcuts = { can: true, menu: true, oneFile: true }
+      for (const f of j.features) f.why = ''
+      const check = (id: string) => j.checks.find((c: { id: string }) => c.id === id)
+      const libgomp = { ok: false, reason: 'No libgomp.so.1.', command: 'sudo apt install libgomp1', ask: true }
+      Object.assign(check('engine'), phase === 'bare' ? libgomp : { ok: true, command: '' })
+      Object.assign(check('sandbox'), {
+        ok: false,
+        reason: 'Bubblewrap is missing.',
+        command: 'sudo apt install bubblewrap',
+        ask: true,
+      })
+      for (const x of [...j.parts, ...j.models]) Object.assign(x, { ready: phase === 'ready', job: null })
+      if (phase === 'away')
+        Object.assign(j, { system: { ...j.system, problem: 'Not connected.' }, place: { ...j.place, away: true } })
+      if (phase === 'going') j.parts[0].job = { state: 'working', step: 'Downloading', done: 2e8, size: 6e8 }
+      return r.fulfill({ json: j })
     })
-    for (const x of [...j.parts, ...j.models]) Object.assign(x, { ready: phase === 'ready', job: null })
-    if (phase === 'away')
-      Object.assign(j, { system: { ...j.system, problem: 'Not connected.' }, place: { ...j.place, away: true } })
-    if (phase === 'going') j.parts[0].job = { state: 'working', step: 'Downloading', done: 2e8, size: 6e8 }
-    return r.fulfill({ json: j })
-  })
-  for (const what of ['features', 'try', 'shortcuts', 'place', 'system'])
-    await page.route(`**/api/setup/${what}`, r => {
-      sent[what] = r.request().postDataJSON()
-      if (what === 'features' && phase === 'away')
-        return r.fulfill({ status: 400, json: { error: 'Connect it, or choose another place below.' } })
-      if (what === 'features') phase = 'going'
-      return r.fulfill({ json: what === 'try' ? { text: 'Welcome home.', ms: 1200 } : { ok: true } })
-    })
-  const problems: string[] = []
-  const look = async (where: string) => {
-    for (const [width, height] of [
-      [1280, 820],
-      [400, 760],
-    ]) {
-      await page.setViewportSize({ width, height })
-      await page.waitForTimeout(150)
-      problems.push(...(await page.evaluate(inspect)).map(p => `${where} at ${width}: ${p}`))
+    for (const what of ['features', 'try', 'shortcuts', 'place', 'system'])
+      await page.route(`**/api/setup/${what}`, r => {
+        sent[what] = r.request().postDataJSON()
+        if (what === 'features' && phase === 'away')
+          return r.fulfill({ status: 400, json: { error: 'Connect it, or choose another place below.' } })
+        if (what === 'features') phase = 'going'
+        return r.fulfill({ json: what === 'try' ? { text: 'Welcome home.', ms: 1200 } : { ok: true } })
+      })
+    const problems: string[] = []
+    const look = async (where: string) => {
+      for (const [width, height] of [
+        [1280, 820],
+        [400, 760],
+      ]) {
+        await page.setViewportSize({ width, height })
+        await page.waitForTimeout(150)
+        problems.push(...(await page.evaluate(inspect)).map(p => `${where} at ${width}: ${p}`))
+      }
     }
-  }
-  await set({ setupDone: false })
-  phase = 'full'
-  await page.reload()
-  await page.getByRole('heading', { name: 'Welcome to Alcove' }).waitFor()
-  await look('welcome')
-  await button('Next').click()
-  await look('place')
-  await button('Next').click()
-  const get = button(/^Download/)
-  assert.equal(await get.isDisabled(), true, 'a full drive is noticed before anything is downloaded')
-  await look('no room')
-  phase = 'away'
-  await page.reload()
-  await page.getByText('Not connected.').waitFor()
-  await button('Next').click()
-  await page.getByRole('heading', { name: 'Where should everything go?' }).waitFor() // another drive can be picked here
-  await set({ features: 'chat' }) // also when the drive went away during the download
-  await page.reload()
-  await page.getByText('choose another place below').waitFor()
-  await look('drive away')
-  await button('Back').click()
-  await button('Back').click()
-  await page.getByRole('heading', { name: 'Where should everything go?' }).waitFor()
-  await page.getByText('The usual place').waitFor()
-  await set({ features: '' })
-  phase = 'bare'
-  await page.reload()
-  await button('Next').click()
-  await button('Next').click()
-  await page.getByText("The model engine can't start yet, and everything here needs it.").waitFor()
-  await page.getByText('No libgomp.so.1.').waitFor()
-  assert.equal(await get.isDisabled(), true, 'nothing is downloaded for an engine that could not start')
-  await look('engine needs a library')
-  phase = 'new'
-  await page.reload()
-  await button('Next').click()
-  await button('Next').click()
-  await page.getByRole('checkbox', { name: /^Images/ }).click()
-  assert.equal(await page.getByText('sudo apt install bubblewrap').count(), 0, 'only coding needs it')
-  await page.getByRole('checkbox', { name: /^Coding/ }).click()
-  await page.getByText('You can go on without it, and do this later under Setup.').waitFor()
-  assert.equal(await get.isDisabled(), false, 'a missing sandbox holds nobody back')
-  await page.getByText('Do it yourself instead').click()
-  await page.getByText('sudo apt install bubblewrap').waitFor()
-  await button('Install it for me').click()
-  assert.ok(await until(async () => !!sent.system))
-  assert.deepEqual(sent.system, { id: 'sandbox' }, 'only the name is sent, never a command')
-  await look('coding needs a program')
-  await page.getByRole('checkbox', { name: /^Coding/ }).click()
-  await look('features')
-  await get.click()
-  await page.getByRole('heading', { name: 'Downloading' }).waitFor()
-  assert.deepEqual(sent.features, { features: ['chat', 'image'] })
-  await look('downloading')
-  await set({ features: 'chat' })
-  phase = 'ready'
-  await page.reload()
-  await page.getByText('Welcome home.').waitFor()
-  assert.deepEqual(sent.try, { what: 'chat' }, 'after a restart it goes on where it was')
-  await look('tried')
-  await button('Next').click()
-  await look('finish')
-  await page.getByRole('switch', { name: 'Shortcut on the desktop' }).click()
-  await button('Open Alcove').click()
-  await page.getByLabel('Message').waitFor()
-  assert.deepEqual(sent.shortcuts, { desktop: false, menu: true })
-  assert.equal((await settings()).setupDone, true)
-  await set({ features: '' })
-  await page.unrouteAll()
-  await page.setViewportSize({ width: 1280, height: 820 })
-  assert.deepEqual(problems, [])
-})
+    await set({ setupDone: false, features: '', look: wears })
+    phase = 'full'
+    await page.reload()
+    await page.getByRole('heading', { name: 'Welcome to Alcove' }).waitFor()
+    await look('welcome')
+    await button('Next').click()
+    await look('place')
+    await button('Next').click()
+    const get = button(/^Download/)
+    assert.equal(await get.isDisabled(), true, 'a full drive is noticed before anything is downloaded')
+    await look('no room')
+    phase = 'away'
+    await page.reload()
+    await page.getByText('Not connected.').waitFor()
+    await button('Next').click()
+    await page.getByRole('heading', { name: 'Where should everything go?' }).waitFor() // another drive can be picked here
+    await set({ features: 'chat' }) // also when the drive went away during the download
+    await page.reload()
+    await page.getByText('choose another place below').waitFor()
+    await look('drive away')
+    await button('Back').click()
+    await button('Back').click()
+    await page.getByRole('heading', { name: 'Where should everything go?' }).waitFor()
+    await page.getByText('The usual place').waitFor()
+    await set({ features: '' })
+    phase = 'bare'
+    await page.reload()
+    await button('Next').click()
+    await button('Next').click()
+    await page.getByText("The model engine can't start yet, and everything here needs it.").waitFor()
+    await page.getByText('No libgomp.so.1.').waitFor()
+    assert.equal(await get.isDisabled(), true, 'nothing is downloaded for an engine that could not start')
+    await look('engine needs a library')
+    phase = 'new'
+    await page.reload()
+    await button('Next').click()
+    await button('Next').click()
+    await page.getByRole('checkbox', { name: /^Images/ }).click()
+    assert.equal(await page.getByText('sudo apt install bubblewrap').count(), 0, 'only coding needs it')
+    await page.getByRole('checkbox', { name: /^Coding/ }).click()
+    await page.getByText('You can go on without it, and do this later under Setup.').waitFor()
+    assert.equal(await get.isDisabled(), false, 'a missing sandbox holds nobody back')
+    await page.getByText('Do it yourself instead').click()
+    await page.getByText('sudo apt install bubblewrap').waitFor()
+    await button('Install it for me').click()
+    assert.ok(await until(async () => !!sent.system))
+    assert.deepEqual(sent.system, { id: 'sandbox' }, 'only the name is sent, never a command')
+    await look('coding needs a program')
+    await page.getByRole('checkbox', { name: /^Coding/ }).click()
+    await look('features')
+    await get.click()
+    await page.getByRole('heading', { name: 'Downloading' }).waitFor()
+    assert.deepEqual(sent.features, { features: ['chat', 'image'] })
+    await look('downloading')
+    await set({ features: 'chat' })
+    phase = 'ready'
+    await page.reload()
+    await page.getByText('Welcome home.').waitFor()
+    assert.deepEqual(sent.try, { what: 'chat' }, 'after a restart it goes on where it was')
+    await look('tried')
+    await button('Next').click()
+    await look('finish')
+    await page.getByRole('switch', { name: 'Shortcut on the desktop' }).click()
+    await button('Open Alcove').click()
+    await page.getByLabel('Message').waitFor()
+    assert.deepEqual(sent.shortcuts, { desktop: false, menu: true })
+    assert.equal((await settings()).setupDone, true)
+    await set({ features: '' })
+    await page.unrouteAll()
+    await page.setViewportSize({ width: 1280, height: 820 })
+    assert.deepEqual(problems, [])
+  })
 
-for (const [width, height, theme] of [
-  [1280, 820, 'dark'],
-  [1000, 700, 'light'],
-  [400, 760, 'dark'],
-] as const) {
-  test(`nothing is cut off, crooked or unreadable at ${width} wide in ${theme}`, { skip }, async () => {
+for (const [width, height, theme, wears] of looks.flatMap(
+  look =>
+    [
+      [1280, 820, 'dark', look],
+      [1000, 700, 'light', look],
+      [400, 760, 'dark', look],
+    ] as const,
+)) {
+  test(`nothing is cut off, crooked or unreadable at ${width} wide in ${theme} in ${wears}`, { skip }, async () => {
     await page.setViewportSize({ width, height })
+    if ((await worn()) !== wears) {
+      await set({ look: wears })
+      await page.reload()
+      await page.getByLabel('Message').waitFor()
+    }
     await page.waitForTimeout(150)
     if (width === 400) assert.equal(await page.locator('.sidebar').count(), 0, 'a smaller window hides the sidebar')
     await page.emulateMedia({ colorScheme: theme })

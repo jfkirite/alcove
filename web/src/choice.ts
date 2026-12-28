@@ -77,6 +77,15 @@ export function sentTo(m: AnyModel | undefined, what = 'This chat'): string {
 export const agentInUse = (s: State, c: Pick & { harness: string }): Harness =>
   (slot(c.mode) === 'work' && s.harnesses.find(h => h.id === c.harness && h.ready)) || s.harnesses[0]
 
+/** What has to be known before a message goes to this agent and model. Empty when it stays on this computer. */
+export function noticeOf(s: State, mode: Mode, agent: Harness | undefined, m: AnyModel | undefined): string {
+  if (mode === 'image' || mode === 'video') return '' // these are always made here
+  if (agent?.id !== 'alcove') return agent?.warning ?? ''
+  const to = sentTo(m)
+  const full = to && mode !== 'chat' && s.settings.fullAccess
+  return full ? `${to} With Full access, that can be any file on your computer.` : to
+}
+
 /** What a model's size means for this graphics card. Says nothing when there is none. */
 export function fitNote(bytes: number, totalMb: number): string {
   if (!totalMb) return ''

@@ -7,6 +7,7 @@ import path from 'node:path'
 import { askCloud, readChat } from './cloud.ts'
 import { DATA, enginesDir, modelsDir, settings } from './config.ts'
 import { isCloud } from './providers.ts'
+import type { Question, Usage } from './spending.ts'
 import { comfyFolder, engineEnv, enginePath, hardware, heldTo, type Hardware } from './system.ts'
 
 export type LocalModel = { id: string; name: string; sizeGb: number; vision: boolean; moe: boolean }
@@ -158,12 +159,30 @@ export function gpuSettingsChanged(limit: boolean) {
   if (limit) void gpu.run(unloadAll)
   else rest()
 }
-/** Ends the model and ComfyUI properly and waits until both are gone, which returns their graphics memory and RAM. */
-export async function unloadAll() {
+let alsoFree = () => {}
+/** Called when the app gives memory back, so that other parts can do the same. */
+export const onFree = (f: () => void) => {
+  alsoFree = f
+}
+export async function unloadComfy() {
   if (alive(comfy)) comfyUsed = false
   else await freeComfy() // started by someone else, so only ask it to let go
-  await Promise.all([stopModel(), end(comfy)])
+  await end(comfy)
+}
+/** Ends the model and ComfyUI properly and waits until both are gone, which returns their graphics memory and RAM. */
+export async function unloadAll() {
+  alsoFree()
+  await Promise.all([stopModel(), unloadComfy()])
   gpuCache.at = 0 // show the freed memory at once
+}
+/** The models that answers use now or wait for. */
+const wanted: string[] = []
+/** Unloads a model so that its file can be deleted. False when an answer uses it or waits for it. */
+export async function letGo(model: string): Promise<boolean> {
+  if (wanted.includes(model)) return false
+  if (warming?.model === model) warming.ctl.abort()
+  if (loaded === model) await stopModel()
+  return !wanted.includes(model) && loaded !== model
 }
 
 const freePort = () =>
@@ -340,6 +359,8 @@ export type Reply = {
   reasoned?: boolean
   promptTokens: number
   tokens: number
+  /** What the service itself says it used. */
+  usage?: Usage
   perSecond: number
   finish: string
 }
@@ -352,13 +373,18 @@ export function complete(o: {
   thinking?: 'off' | 'short' | 'full'
   signal: AbortSignal
   say: (s: string) => void
-  onText: (t: string) => void
+  /** `false` ends the answer. */
+  onText: (t: string) => unknown
   onThinking: (t: string) => void
+  /** What this is counted under, and who is asked before it goes over a spending limit. */
+  reply?: string
+  overLimit?: (q: Question) => Promise<boolean>
 }): Promise<Reply> {
   if (isCloud(o.model)) return askCloud(o) // needs nothing of the graphics card, so it neither waits nor unloads
   if (warming && warming.model !== o.model) warming.ctl.abort()
   if (gpu.waiting && !warming) o.say('Waiting for the graphics card to finish another job')
-  return gpu.run(async () => {
+  wanted.push(o.model)
+  const work = async () => {
     clearTimeout(idleTimer)
     activity = o.activity
     try {
@@ -387,7 +413,8 @@ export function complete(o: {
       activity = 'idle'
       rest()
     }
-  }, o.signal)
+  }
+  return gpu.run(work, o.signal).finally(() => wanted.splice(wanted.indexOf(o.model), 1))
 }
 
 let warming: { model: string; ctl: AbortController } | null = null

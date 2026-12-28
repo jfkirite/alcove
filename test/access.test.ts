@@ -1026,7 +1026,7 @@ test('a connected service can only be given files from the folder of the chat', 
     }
     await saveConnection({ name: 'Pets', kind: 'api', text: JSON.stringify(doc), server: url, enabled: true })
     assert.ok(await until(() => listConnections()[0]?.state === 'connected'))
-    const ctx = { place: full(), signal: AbortSignal.timeout(5000), say() {}, delegate: async () => '' }
+    const ctx = { chat: '', place: full(), signal: AbortSignal.timeout(5000), say() {}, delegate: async () => '' }
     fs.writeFileSync(path.join(WORKSPACE, 'near.txt'), 'NEAR')
     await runTool('pets__photo', { image: path.join(WORKSPACE, 'near.txt') }, ctx)
     await assert.rejects(runTool('pets__photo', { image: `${away}/letter.txt` }, ctx))
@@ -1081,9 +1081,9 @@ async function serve(name: string, stored: object) {
   })
   const link = await fetch(fs.readFileSync(path.join(data, 'run/link'), 'utf8'), { redirect: 'manual' })
   const headers = { cookie: link.headers.get('set-cookie')!.split(';')[0], 'x-alcove': '1' }
-  const call = async (p: string, body?: object) => {
+  const call = async (p: string, body?: object, method = body ? 'POST' : 'GET') => {
     const r = await fetch(`http://127.0.0.1:${PORT}/api/${p}`, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers,
       body: body && JSON.stringify(body),
     })
@@ -1143,6 +1143,19 @@ test('attack: an agent that uses the screen can not turn any of this on', async 
       const r = await call('settings', b)
       assert.deepEqual([r.ok, /using your screen/.test(r.error)], [false, true], JSON.stringify(b))
     }
+    for (const [p, b] of [
+      ['chats/x/again', { message: 'x', desktop: true }],
+      ['models/delete', { id: 'x' }],
+    ] as const)
+      assert.match((await call(p, b)).error, /using your screen/, p)
+    for (const [p, method] of [
+      ['spending', 'POST'],
+      ['spending/price', 'POST'],
+      ['undo', 'POST'],
+      ['undo', 'DELETE'],
+      ['activity', 'DELETE'],
+    ])
+      assert.match((await call(p, {}, method)).error, /using your screen/, `${method} ${p}`)
     assert.equal((await call('access/forget', {})).ok, true, 'being more careful is always possible')
     const { settings } = await call('state')
     assert.deepEqual([settings.fullAccess, settings.systemAccess], [false, 'ask'])

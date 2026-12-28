@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises'
 import { BASE, enginesDir, harnessDir, modelsDir, ROOT, saveSettings, settings } from './config.ts'
 import { canAsk } from './admin.ts'
 import { shortcuts } from './autostart.ts'
+import { panel } from './browser-panel.ts'
 import { listProjects } from './db.ts'
 import { complete, modelFor, suits } from './engine.ts'
 import { listDownloads, startDownload, stopDownload } from './hub.ts'
@@ -352,7 +353,7 @@ const SWIFT = 'OS-Software/Swift-Qwen4-35B-A3B-Uncensored-Heretic-GGUF',
   WAN = 'Comfy-Org/Wan-2.2'
 /** The app itself decides later which model it uses, so ask the same question here. */
 const runs = (sizeGb: number, h: Hardware) => suits({ id: '', name: '', vision: true, moe: true, sizeGb }, h)
-const PICKS: Pick[] = [
+export const PICKS: Pick[] = [
   {
     id: 'tiny',
     name: 'LFM3 1.7B Uncensored',
@@ -574,7 +575,8 @@ const freeGb = (p: string) => {
   const d = fs.statfsSync(existing(p))
   return (d.bavail * d.bsize) / 1e9
 }
-const going = () =>
+/** Whether parts or models are being downloaded. */
+export const loading = () =>
   [...jobs.values()].some(j => j.state === 'working') ||
   listDownloads().some(j => ['queued', 'downloading', 'checking'].includes(j.state))
 /** The chosen drive may not be connected. Nothing may be written to where it would be. */
@@ -603,7 +605,7 @@ function place() {
     usual: BASE,
     freeGb: freeGb(folder),
     usualFreeGb: freeGb(BASE),
-    fixed: installed || going(),
+    fixed: installed || loading(),
     away: !!away(),
   }
 }
@@ -754,7 +756,7 @@ export async function setupState(fresh = false) {
         job: job('hermes'),
         needed: false,
       },
-    ],
+    ].filter(p => p.id !== 'browser' || !panel.here()), // the app window has a browser of its own
     checks: [
       { id: 'engine', name: 'Libraries for the engine', ...engineLibraries(), ask: canAsk() },
       { id: 'sandbox', name: 'Sandbox for commands', ...sandboxState(), ask: canAsk() },

@@ -1,16 +1,22 @@
 .app {
+  position: relative;
+  isolation: isolate; /* the scenery of a look lies behind everything here */
   display: flex;
   height: 100dvh;
 }
 
 /* Sidebar ---------------------------------------------------------------- */
 .sidebar {
+  overflow: hidden auto; /* a low window can't show all of it */
   display: flex;
   flex: none;
   flex-direction: column;
   width: 264px;
   padding: 12px 12px 0;
   background: var(--sunk);
+}
+.sidebar > * {
+  flex-shrink: 0;
 }
 .brand {
   display: flex;
@@ -67,7 +73,27 @@
   min-height: 48px;
   max-height: none;
   padding-bottom: 16px;
-  mask-image: linear-gradient(#000 calc(100% - 16px), transparent);
+  scroll-padding-block: 16px; /* what the keyboard reaches is not faded */
+  mask-image: linear-gradient(transparent, #000 var(--top-fade), #000 calc(100% - 16px), transparent);
+  animation: side-scrolled linear both;
+  animation-timeline: scroll(self);
+  animation-range: 0 16px;
+}
+@media (max-height: 665px) {
+  .side-list.fill {
+    min-height: 150px; /* the sidebar has to scroll anyway, so more than one chat can be seen */
+  }
+}
+/* The top fades out only when something is above it. */
+@property --top-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes side-scrolled {
+  to {
+    --top-fade: 16px;
+  }
 }
 .side-list .note {
   padding: 4px 13px;
@@ -148,6 +174,7 @@
 /* Main area -------------------------------------------------------------- */
 .main {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -156,6 +183,7 @@
 .toolbar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-height: 60px;
@@ -163,6 +191,16 @@
 }
 .space {
   flex: 1;
+}
+/* The AI uses a page that is not shown now. The sign sits on the globe, so nothing moves when it comes and goes. */
+.toolbar .button:has(> .dot) {
+  position: relative;
+}
+.toolbar .button > .dot {
+  position: absolute;
+  top: 4px;
+  left: 26px;
+  box-shadow: 0 0 0 2px var(--bg);
 }
 .banner {
   display: flex;
@@ -217,6 +255,14 @@
   min-height: 60px;
   padding: 12px 12px 12px 18px;
   border-bottom: 1px solid var(--line);
+}
+/* A panel over the chat gets the keyboard as a whole. Its ring is only up here, because a web page can lie below. */
+.files:focus {
+  outline: none;
+}
+.files:focus-visible > .files-head {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
 }
 .files-head b,
 .files-head .truncate {
@@ -278,6 +324,136 @@
   flex: none;
 }
 
+/* Browser ---------------------------------------------------------------- */
+.files.browser {
+  animation: none !important; /* the web page over it can't move along, whatever a look does with panels */
+  /* Leaves enough room for the sidebar and the prompt box. */
+  width: clamp(380px, min(44vw, 100vw - 704px), 900px);
+}
+.browser .files-head {
+  gap: 4px;
+  padding: 12px;
+  border-bottom: 0;
+}
+.browser .files-head .input {
+  flex: 1;
+  height: var(--control);
+  margin: 0 4px;
+  text-overflow: ellipsis;
+}
+/* The line below the address. While a page loads, a piece of it runs along. */
+.browser-loading {
+  position: relative;
+  flex: none;
+  height: 2px;
+  overflow: hidden;
+  background: var(--line);
+}
+.browser-loading.on::after {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  content: '';
+  animation: browser-along 1.6s steps(48) infinite;
+}
+@keyframes browser-along {
+  from {
+    transform: translateX(-100%) scaleX(0.4);
+  }
+  to {
+    transform: translateX(100%) scaleX(0.4);
+  }
+}
+:root:is([data-effects='calm'], [data-making]) .browser-loading.on::after {
+  animation: pulse 0.9s steps(9) infinite alternate;
+}
+.browser-line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 12px 6px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  transition: background-color 0.3s;
+}
+/* The colour of the AI while it uses the page, and of a question while it waits for the user. */
+.browser-line[data-mode] {
+  background: var(--tint);
+}
+.browser-line span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.browser-line .note {
+  font-size: inherit;
+}
+.browser-line b {
+  color: var(--ink); /* whose website it is, also while the rest is quiet */
+}
+.browser-keys {
+  display: none;
+}
+.browser:has(.browser-page:focus-visible) .browser-keys {
+  display: flex;
+}
+.browser .browser-question {
+  flex: none;
+  max-height: 60%;
+  padding: 10px 0 0;
+  overflow-y: auto;
+  border-width: 0 0 2px;
+  border-radius: 0;
+}
+.browser-question > p {
+  padding: 0 18px;
+  overflow-wrap: anywhere;
+}
+.browser-question > .tool-body {
+  padding-inline: 18px;
+  overflow: clip; /* what a look draws past its edge must not make it scroll */
+}
+.browser-asks {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+/* The app window lays the web page over this. */
+.browser-page {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+.browser-page:focus-visible {
+  outline-offset: -2px;
+}
+/* No page yet: what to do. It keeps its place while a page opens, and when that goes wrong. */
+.browser-words {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  max-width: 400px;
+  margin: 0 auto;
+  padding: clamp(24px, 17vh, 200px) 28px 24px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.browser-title {
+  color: var(--ink);
+  font: 500 20px/1.35 var(--font-read);
+}
+.browser-words > [role='alert'] {
+  color: var(--ink);
+}
+.browser-words .button {
+  margin-top: 6px;
+}
+
 /* Choosing a folder ------------------------------------------------------- */
 .folder-path {
   display: flex;
@@ -317,7 +493,8 @@
   background: #0008;
 }
 @media (max-width: 1100px) {
-  .files {
+  .files,
+  .files.browser {
     position: fixed;
     z-index: 10;
     inset: 0 0 0 auto;

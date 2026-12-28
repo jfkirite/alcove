@@ -1,144 +1,106 @@
-// The agent's own Chrome window. It has a separate profile, so it never sees your normal browser's sign-ins.
+// The agent's own browser. In the app window it is the Browser panel. Without that window it is a separate Chrome.
+// Both have their own sign-ins and never see those of your normal browser, and the rules here are the same for both.
+import fs from 'node:fs'
 import path from 'node:path'
-import { chromium, type BrowserContext, type ElementHandle, type Page } from 'playwright-core'
+import { chrome } from './browser-chrome.ts'
+import { panel, unmarkPage } from './browser-panel.ts'
 import { DATA } from './config.ts'
-import { browserPath } from './system.ts'
 import { assertHost } from './net.ts'
+import type { About, Reading } from './page.ts'
 
-let ctx: Promise<BrowserContext> | null = null
-let proxyPort = 0
-export const setBrowserProxy = (p: number) => {
-  proxyPort = p
+/** One real control, as it was shown to the user. `ref` is how the browser finds it again. */
+export type Target = About & { url: string; ref: unknown }
+/** What each of the two browsers can do. Every chat has a page of its own, so chats never mix pages. */
+export type Driver = {
+  open: (chat: string, url: string) => Promise<void>
+  /** `notes` tell what happened on its own, such as a message of the page or a download that was stopped. */
+  read: (chat: string) => Promise<Reading & { url: string; notes: string[] }>
+  /** Fixes on one control, so the page can't swap in another while the user is deciding. */
+  find: (chat: string, n: number) => Promise<Target | null>
+  /** Presses exactly this control, or throws CHANGED. */
+  click: (chat: string, t: Target) => Promise<void>
+  type: (chat: string, t: Target, text: string, enter: boolean) => Promise<void>
+  /** A JPEG of what can be seen, or null when a password can be read on it. */
+  picture: (chat: string) => Promise<Buffer | null>
+  /** Ends what the page is loading. */
+  stop: (chat: string) => void
+  drop: (chat: string) => void
+  /** Closes every page and forgets all sign-ins. */
+  clear: () => Promise<void>
+  close: () => Promise<void>
 }
 
-async function page(): Promise<Page> {
-  if (!ctx) {
-    const p = chromium.launchPersistentContext(path.join(DATA, 'browser-profile'), {
-      executablePath: browserPath(),
-      headless: process.env.ALCOVE_HEADLESS === '1',
-      chromiumSandbox: true,
-      viewport: { width: 1280, height: 860 },
-      acceptDownloads: false,
-      proxy: { server: `http://127.0.0.1:${proxyPort}`, bypass: '<-loopback>' },
-      args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-quic'],
-    })
-    ctx = p // stored before it is ready, so two chats never start two browsers on one profile
-    const gone = () => {
-      if (ctx === p) ctx = null
+const now = (): Driver => (panel.here() ? panel : chrome)
+
+/** Waits for the browser, but not longer than the user wants to. */
+async function during<T>(chat: string, signal: AbortSignal, work: Promise<T>): Promise<T> {
+  signal.throwIfAborted()
+  let stop = () => {}
+  const stopped = new Promise<never>((_, no) => {
+    stop = () => {
+      now().stop(chat)
+      no(signal.reason)
     }
-    p.then(c => c.on('close', gone), gone)
+    signal.addEventListener('abort', stop, { once: true })
+  })
+  work.catch(() => {}) // it may end after nobody waits for it any more
+  try {
+    return await Promise.race([work, stopped])
+  } finally {
+    signal.removeEventListener('abort', stop)
   }
-  const c = await ctx
-  return c.pages().at(-1) ?? c.newPage()
-}
-export const closeBrowser = async () => {
-  const p = ctx
-  ctx = null
-  await p?.then(c => c.close()).catch(() => {})
 }
 
-export async function browserOpen(url: string) {
+export async function browserOpen(chat: string, url: string, signal: AbortSignal) {
   const u = new URL(/^https?:/i.test(url) ? url : 'https://' + url)
   if (!/^https?:$/.test(u.protocol)) throw new Error('Only http and https pages can be opened.')
   assertHost(u.hostname)
-  const p = await page()
-  await p.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 40_000 })
-  await p.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {})
-  return browserRead()
+  await during(chat, signal, now().open(chat, u.href))
+  return browserRead(chat, signal)
 }
-
-/** Numbers every control on the page so the model can point at one. */
-export async function browserRead(): Promise<string> {
-  const p = await page()
-  const r = await p.evaluate(() => {
-    document.querySelectorAll('[data-alcove]').forEach(e => e.removeAttribute('data-alcove'))
-    const items: string[] = []
-    const seen = [
-      ...document.querySelectorAll<HTMLElement>(
-        'a[href],button,input,select,textarea,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=true]',
-      ),
-    ]
-    for (const e of seen) {
-      const b = e.getBoundingClientRect(),
-        s = getComputedStyle(e)
-      if (!b.width || !b.height || s.visibility === 'hidden' || s.display === 'none' || items.length >= 90) continue
-      const i = e as HTMLInputElement
-      if (i.type === 'hidden') continue
-      const label = (e.getAttribute('aria-label') || i.placeholder || e.innerText || i.name || e.title || '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 70)
-      if (!label && e.tagName === 'A') continue
-      e.setAttribute('data-alcove', String(items.length + 1))
-      items.push(
-        `[${items.length + 1}] ${e.tagName === 'INPUT' ? `input:${i.type}` : e.getAttribute('role') || e.tagName.toLowerCase()} "${label}"${e.tagName === 'INPUT' && i.type !== 'password' && i.value ? ` = "${i.value.slice(0, 50)}"` : ''}`,
-      )
-    }
-    const main = document.querySelector<HTMLElement>('main,article') ?? document.body
-    return {
-      title: document.title,
-      text: (main?.innerText ?? '').replace(/\n{3,}/g, '\n\n').slice(0, 5000),
-      items,
-      password: !!document.querySelector('input[type=password]'),
-    }
-  })
-  return `Page: ${r.title}\nAddress: ${p.url()}\n${r.password ? 'NOTE: this page has a password field. Call hand_over so the user can sign in. Never fill it in yourself.\n' : ''}\n${r.text}\n\nControls:\n${r.items.join('\n') || '(none)'}`
+export async function browserRead(chat: string, signal: AbortSignal): Promise<string> {
+  const r = await during(chat, signal, now().read(chat))
+  return [
+    `Page: ${r.title}\nAddress: ${r.url}`,
+    r.password &&
+      'NOTE: this page has a password field. Call hand_over so the user can sign in. Never fill it in yourself.',
+    ...r.notes.map(n => `NOTE: ${n}`),
+    `\n${r.text}\n\nControls:\n${r.items.join('\n') || '(none)'}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
-
-export type Target = { handle: ElementHandle; label: string; url: string; link: string; secret: boolean }
-const describe = (e: Node) => {
-  const i = e as HTMLInputElement,
-    said = (i.getAttribute('aria-label') ?? '').trim(),
-    shown = (
-      i.innerText ||
-      (i.value && i.type !== 'password' && /button|submit/.test(i.type) && i.value) ||
-      i.placeholder ||
-      i.name ||
-      i.title ||
-      ''
+export async function browserTarget(chat: string, n: unknown): Promise<Target> {
+  const t = Number.isInteger(Number(n)) ? await now().find(chat, Number(n)) : null
+  if (!t) throw new Error(`There is no control number ${n}. Call browser_read to get the current list.`)
+  return t
+}
+export async function browserClick(chat: string, t: Target, signal: AbortSignal) {
+  await during(chat, signal, now().click(chat, t))
+  return browserRead(chat, signal)
+}
+export async function browserType(chat: string, t: Target, text: string, enter: boolean, signal: AbortSignal) {
+  if (t.secret) {
+    unmarkPage(chat) // nothing is asked, so nothing else would remove the mark
+    throw new Error('This is a sign-in or payment field. Call hand_over so the user can fill it in.')
+  }
+  await during(chat, signal, now().type(chat, t, text, enter))
+  return browserRead(chat, signal)
+}
+export async function browserScreenshot(chat: string, signal: AbortSignal): Promise<Buffer> {
+  const picture = await during(chat, signal, now().picture(chat))
+  if (!picture)
+    throw new Error(
+      'A password or card number can be read on this page, so no picture was taken. Use browser_read, or call hand_over so the user can finish that step.',
     )
-      .replace(/\s+/g, ' ')
-      .trim()
-  return {
-    label: `${i.getAttribute('role') || i.tagName.toLowerCase()} "${(shown || said || 'no visible text').slice(0, 120)}"${said && shown && said !== shown ? `, described as "${said.slice(0, 120)}"` : ''}`,
-    link: (i as unknown as HTMLAnchorElement).href
-      ? String((i as unknown as HTMLAnchorElement).href).slice(0, 300)
-      : '',
-    connected: i.isConnected,
-    secret:
-      i.type === 'password' ||
-      /password|one-time-code|cc-/.test(i.autocomplete || '') ||
-      !!i.form?.querySelector('input[type=password]'),
-  }
+  return picture
 }
-/** Fixes on one real control, so the page can't swap in another while the user is deciding. */
-export async function browserTarget(n: unknown): Promise<Target> {
-  const p = await page(),
-    found = Number.isInteger(Number(n)) ? await p.$$(`[data-alcove="${Number(n)}"]`) : []
-  if (found.length !== 1) throw new Error(`There is no control number ${n}. Call browser_read to get the current list.`)
-  const d = await found[0].evaluate(describe)
-  return { handle: found[0], label: d.label, link: d.link, secret: d.secret, url: p.url() }
+
+/** A chat that was deleted takes its page with it. */
+export const dropPage = (chat: string) => now().drop(chat)
+/** Closes the pages and forgets every sign-in made in them, also those of the separate window from before. */
+export async function clearBrowser() {
+  await now().clear()
+  fs.rmSync(path.join(DATA, 'browser-profile'), { recursive: true, force: true })
 }
-async function unchanged(t: Target) {
-  const d = await t.handle.evaluate(describe).catch(() => null)
-  if (!d?.connected || d.label !== t.label || d.link !== t.link || (await page()).url() !== t.url)
-    throw new Error('The page changed since this step was shown, so nothing was done. Call browser_read and try again.')
-}
-export async function browserClick(t: Target) {
-  await unchanged(t)
-  await t.handle.click({ timeout: 8000 })
-  await (await page()).waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => {})
-  await new Promise(r => setTimeout(r, 500))
-  return browserRead()
-}
-export async function browserType(t: Target, text: string, enter: boolean) {
-  if (t.secret) throw new Error('This is a sign-in or payment field. Call hand_over so the user can fill it in.')
-  await unchanged(t)
-  await t.handle.fill(text, { timeout: 8000 })
-  if (enter) {
-    await t.handle.press('Enter')
-    await new Promise(r => setTimeout(r, 1200))
-  }
-  return browserRead()
-}
-export const browserScreenshot = async () => (await page()).screenshot({ type: 'jpeg', quality: 75 })
+export const closeBrowser = () => now().close()

@@ -5,7 +5,7 @@
 }
 body {
   margin: 0;
-  background: var(--bg);
+  background: var(--bg, var(--ground)); /* --ground comes with the page, before the look does */
   color: var(--ink);
   font: 400 15px/1.5 var(--font-ui);
 }
@@ -70,6 +70,10 @@ pre {
   opacity: 1;
 }
 
+::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
 /* One focus ring for everything that is used from the keyboard. */
 :focus-visible {
   outline: 2px solid var(--accent);
@@ -125,11 +129,8 @@ pre {
     opacity: 0.25;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
+@keyframes appear {
+  from {
+    opacity: 0;
   }
 }

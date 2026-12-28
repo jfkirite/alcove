@@ -1,15 +1,18 @@
 // Pages, projects, chats, and the graphics card at the bottom.
-import type { ReactNode, Ref } from 'react'
+import { useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Chat, Project, State, Status } from './api.ts'
 import { Arch } from './components/Arch.tsx'
-import { Button, IconButton } from './components/controls.tsx'
+import { Button, IconButton, Input } from './components/controls.tsx'
 import { Icon, type IconName } from './components/Icon.tsx'
+import type { Goal } from './found.ts'
+import { SearchBox, searchKeys, SearchResults } from './Search.tsx'
 
-export type View = 'chat' | 'models' | 'flows' | 'connections' | 'setup' | 'settings'
+export type View = 'chat' | 'models' | 'flows' | 'connections' | 'activity' | 'setup' | 'settings'
 const PAGES: [View, IconName, string][] = [
   ['models', 'cube', 'Models'],
   ['flows', 'flow', 'Flows'],
   ['connections', 'plug', 'Connections'],
+  ['activity', 'clock', 'Activity'],
   ['setup', 'download', 'Setup'],
   ['settings', 'settings', 'Settings'],
 ]
@@ -37,16 +40,73 @@ function Item({
   title,
   needsYou,
   onOpen,
+  onRename,
   onRemove,
-}: ItemProps & { onRemove?: { label: string; run: () => void } }) {
+}: ItemProps & { onRename?: (name: string) => void; onRemove?: { label: string; run: () => void } }) {
+  const [renaming, setRenaming] = useState(false)
+  const row = useRef<HTMLButtonElement>(null)
+  if (renaming)
+    return (
+      <Rename
+        icon={icon}
+        name={name}
+        onDone={(to, stay) => {
+          setRenaming(false)
+          if (to && to !== name) onRename?.(to)
+          if (stay) requestAnimationFrame(() => row.current?.focus())
+        }}
+      />
+    )
   return (
-    <div className={`side-item ${onRemove ? 'removable' : ''}`} aria-current={current || undefined}>
-      <button type="button" title={title} onClick={onOpen}>
+    <div
+      className={`side-item ${onRemove ? 'removable' : ''} ${onRename ? 'renamable' : ''}`}
+      aria-current={current || undefined}
+    >
+      <button
+        type="button"
+        ref={row}
+        title={title}
+        onClick={onOpen}
+        onKeyDown={e => {
+          if (onRename && e.key === 'F2') setRenaming(true)
+        }}
+      >
         {icon}
         <span className="truncate">{name}</span>
         {needsYou && <span className="needs">needs you</span>}
       </button>
+      {onRename && <IconButton small icon="pencil" label={`Rename ${name}`} onClick={() => setRenaming(true)} />}
       {onRemove && <IconButton small icon="trash" label={onRemove.label} onClick={onRemove.run} />}
+    </div>
+  )
+}
+type RenameProps = { icon: ReactNode; name: string; onDone: (name: string, stay: boolean) => void }
+/** The name of a chat as a field, in the place of the chat. Enter keeps the new name, Escape the old one. */
+function Rename({ icon, name, onDone }: RenameProps) {
+  const [text, setText] = useState(name)
+  const done = useRef(false) // leaving the field happens once more when it goes away
+  const end = (to: string, stay = true) => {
+    if (!done.current) onDone(to.trim(), stay)
+    done.current = true
+  }
+  return (
+    <div className="rename">
+      {icon}
+      <Input
+        aria-label="Name of the chat"
+        autoFocus
+        maxLength={120}
+        value={text}
+        onChange={setText}
+        onFocus={e => e.target.select()}
+        onBlur={() => end(text, false)}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return
+          e.preventDefault()
+          e.stopPropagation() // Escape would close the sidebar in a small window
+          end(e.key === 'Enter' ? text : name)
+        }}
+      />
     </div>
   )
 }
@@ -58,24 +118,28 @@ type Props = {
   view: View
   chatId: string
   project: Project | undefined
+  /** What is typed in the search. */
+  find: string
+  onFind: (text: string) => void
   onView: (v: View) => void
   onHide: () => void
   onNewChat: () => void
-  onChat: (id: string) => void
+  onChat: (id: string, place?: Goal) => void
   onDeleteChat: (c: Chat) => void
+  onRenameChat: (id: string, title: string) => void
   onProject: (id: string) => void
   onRemoveProject: (p: Project) => void
   onAddProject: () => void
   onQuit: () => void
 }
 export function Sidebar(props: Props) {
-  const { ref, state, status, view, chatId, project, onView } = props
+  const { ref, state, status, view, chatId, project, find, onView } = props
   const chats = state.chats.filter(c => c.projectId === (project?.id ?? ''))
   const waiting = new Set(status?.running.filter(r => r.waiting).map(r => r.chatId))
   const running = new Set(status?.running.map(r => r.chatId))
   const waitsIn = (projectId: string) => state.chats.some(c => c.projectId === projectId && waiting.has(c.id))
   return (
-    <aside className="sidebar" ref={ref}>
+    <aside className="sidebar" ref={ref} onKeyDown={find ? searchKeys : undefined}>
       <div className="brand">
         <Arch mark level={0.35} size={26} />
         <b className="truncate">{state.settings.appName}</b>
@@ -92,58 +156,70 @@ export function Sidebar(props: Props) {
           </button>
         ))}
       </nav>
-
-      <h2 className="side-heading">Projects</h2>
-      <div className="side-list projects">
-        <Item
-          current={!project}
-          icon={<Icon name="chat" size={16} />}
-          name="No project"
-          title={state.workspace}
-          needsYou={waitsIn('')}
-          onOpen={() => props.onProject('')}
+      <SearchBox text={find} onChange={props.onFind} />
+      {find.trim() ? (
+        <SearchResults
+          text={find}
+          chatId={view === 'chat' ? chatId : ''}
+          projects={state.projects}
+          onChat={props.onChat}
         />
-        {state.projects.map(p => (
-          <Item
-            key={p.id}
-            current={p.id === project?.id}
-            icon={<Icon name="folder" size={16} />}
-            name={p.name}
-            title={p.folder}
-            needsYou={waitsIn(p.id)}
-            onOpen={() => props.onProject(p.id)}
-            onRemove={{ label: `Remove project ${p.name}`, run: () => props.onRemoveProject(p) }}
-          />
-        ))}
-        <Item
-          current={false}
-          icon={<Icon name="plus" size={16} />}
-          name="Open a folder"
-          title="Work on a folder as a project"
-          onOpen={props.onAddProject}
-        />
-      </div>
+      ) : (
+        <>
+          <h2 className="side-heading">Projects</h2>
+          <div className="side-list projects">
+            <Item
+              current={!project}
+              icon={<Icon name="chat" size={16} />}
+              name="No project"
+              title={state.workspace}
+              needsYou={waitsIn('')}
+              onOpen={() => props.onProject('')}
+            />
+            {state.projects.map(p => (
+              <Item
+                key={p.id}
+                current={p.id === project?.id}
+                icon={<Icon name="folder" size={16} />}
+                name={p.name}
+                title={p.folder}
+                needsYou={waitsIn(p.id)}
+                onOpen={() => props.onProject(p.id)}
+                onRemove={{ label: `Remove project ${p.name}`, run: () => props.onRemoveProject(p) }}
+              />
+            ))}
+            <Item
+              current={false}
+              icon={<Icon name="plus" size={16} />}
+              name="Open a folder"
+              title="Work on a folder as a project"
+              onOpen={props.onAddProject}
+            />
+          </div>
 
-      <h2 className="side-heading truncate">{project ? `Chats in ${project.name}` : 'Chats'}</h2>
-      <div className="side-list fill">
-        {chats.map(c => (
-          <Item
-            key={c.id}
-            current={view === 'chat' && c.id === chatId}
-            icon={<i className={`dot ${running.has(c.id) ? 'live' : ''}`} data-mode={c.mode} />}
-            name={c.title}
-            title={c.title}
-            needsYou={waiting.has(c.id)}
-            onOpen={() => props.onChat(c.id)}
-            onRemove={{ label: `Delete ${c.title}`, run: () => props.onDeleteChat(c) }}
-          />
-        ))}
-        {!chats.length && (
-          <p className="note">
-            {project ? 'Chats about this folder will be listed here.' : 'Your chats will be listed here.'}
-          </p>
-        )}
-      </div>
+          <h2 className="side-heading truncate">{project ? `Chats in ${project.name}` : 'Chats'}</h2>
+          <div className="side-list fill">
+            {chats.map(c => (
+              <Item
+                key={c.id}
+                current={view === 'chat' && c.id === chatId}
+                icon={<i className={`dot ${running.has(c.id) ? 'live' : ''}`} data-mode={c.mode} />}
+                name={c.title}
+                title={c.title}
+                needsYou={waiting.has(c.id)}
+                onOpen={() => props.onChat(c.id)}
+                onRename={title => props.onRenameChat(c.id, title)}
+                onRemove={{ label: `Delete ${c.title}`, run: () => props.onDeleteChat(c) }}
+              />
+            ))}
+            {!chats.length && (
+              <p className="note">
+                {project ? 'Chats about this folder will be listed here.' : 'Your chats will be listed here.'}
+              </p>
+            )}
+          </div>
+        </>
+      )}
       <Meter status={status} name={state.settings.appName} onQuit={props.onQuit} />
     </aside>
   )

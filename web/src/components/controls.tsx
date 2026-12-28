@@ -132,5 +132,9 @@ export function CopyButton({ text, children = 'Copy command' }: { text: string; 
     setCopied(true)
     setTimeout(() => setCopied(false), 1600)
   }
-  return <Button onClick={copy}>{copied ? 'Copied' : children}</Button>
+  return (
+    <Button className={copied ? 'copied' : ''} onClick={copy}>
+      {copied ? 'Copied' : children}
+    </Button>
+  )
 }

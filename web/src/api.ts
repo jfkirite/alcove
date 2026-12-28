@@ -1,12 +1,16 @@
 // How the interface talks to the local server.
-import type { Chat, Flow, Message, Mode, Part, Project } from '../../server/db.ts'
+import type { Chat, Flow, How, Message, Mode, Part, Project } from '../../server/db.ts'
 import type { Settings } from '../../server/config.ts'
 import type { Auto, LocalModel as Model } from '../../server/engine.ts'
 import type { harnesses } from '../../server/harness.ts'
 import type { Download, HubFile } from '../../server/hub.ts'
 import type { listConnections } from '../../server/mcp.ts'
 import type { CloudModel, listProviders, Offered } from '../../server/providers.ts'
-export type { Project, Chat, Flow, Message, Mode, Part, Settings, Download, HubFile, Model, CloudModel, Offered }
+import type { Found } from '../../server/search.ts'
+import type { listStored } from '../../server/stored.ts'
+export type { Project, Chat, Flow, How, Message, Mode, Part, Settings, Download, HubFile, Model, CloudModel, Offered }
+export type { Found }
+export type Stored = Awaited<ReturnType<typeof listStored>>[number]
 export type ToolPart = Extract<Part, { type: 'tool' }>
 export type Harness = ReturnType<typeof harnesses>[number]
 export type Connection = ReturnType<typeof listConnections>[number]
@@ -23,6 +27,8 @@ export type State = {
   projects: Project[]
   workspace: string
   previewKey: string
+  /** Whether the app window has the Browser panel. */
+  browser: boolean
   workflows: { image: string[]; video: string[] }
 }
 export type Status = {

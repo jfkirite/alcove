@@ -1,13 +1,17 @@
 // The local web server: signs the window in, answers the interface, and serves files and previews.
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import { pipeline } from 'node:stream'
+import { again, show } from './again.ts'
+import { clearActivity, listActivity, record, recordFiles, tidyActivity } from './activity.ts'
 import { chatOrThrow, runFlow, runFor, runs, send, type Event } from './agent.ts'
 import { autostart, refreshAutostart, setAutostart, setShortcuts } from './autostart.ts'
 import { canAsk, forget, remembered } from './admin.ts'
-import { closeBrowser, setBrowserProxy } from './browser.ts'
+import { clearBrowser, closeBrowser, dropPage } from './browser.ts'
+import { setBrowserProxy } from './browser-chrome.ts'
+import { adoptPage, panel, restPages, startPanel } from './browser-panel.ts'
 import { DATA, ROOT, saveSettings, secretFile, settings } from './config.ts'
 import * as db from './db.ts'
 import { desktopActive, desktopOwner, onDesktopEnd, stopDesktop } from './desktop.ts'
@@ -19,6 +23,7 @@ import {
   gpuInfo,
   listModels,
   modelFor,
+  onFree,
   shutdownEngine,
   unloadAll,
   warmUp,
@@ -52,6 +57,7 @@ import {
   getFeatures,
   getModel,
   install,
+  loading,
   setPlace,
   setupState,
   tidyInstalls,
@@ -59,11 +65,18 @@ import {
   type PartId,
 } from './setup.ts'
 import { listInside, openInside, readInside } from './files.ts'
+import { LOOKS } from './looks.ts'
 import { endOutside } from './sandbox.ts'
 import { hasEngine, installSystem } from './system.ts'
 import { checkNew, listFolders, placeFor } from './projects.ts'
 import { cloudModels, isCloud, listProviders, offeredModels, removeProvider, saveProvider } from './providers.ts'
-import { sockets, webFetch, webSearch } from './tools.ts'
+import { readAll, search } from './search.ts'
+import { deleteModel, listStored } from './stored.ts'
+import { setLimits, setPrice, spending, tidySpending } from './spending.ts'
+import { sockets } from './tools.ts'
+import { webFetch, webSearch } from './web.ts'
+import { mend, undo, undoIn } from './undo.ts'
+import { forgetCopies, keptCopies } from './undo-store.ts'
 
 const PORT = Number(process.env.ALCOVE_PORT ?? 7345),
   HOST = '127.0.0.1',
@@ -197,15 +210,38 @@ const shared: Shared[] = [
     name: 'web_search',
     description: 'Search open web sources.',
     inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
-    run: (a, s) => webSearch(String(a.query), s),
+    run: (a, signal) => webSearch(String(a.query), { signal }),
   },
   {
     name: 'web_fetch',
-    description: 'Read a public web page as text.',
-    inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
-    run: (a, s) => webFetch(String(a.url), s),
+    description:
+      'Read a public web page as text. A long page comes in parts, or only the places with the word in find.',
+    inputSchema: {
+      type: 'object',
+      properties: { url: { type: 'string' }, part: { type: 'integer' }, find: { type: 'string' } },
+      required: ['url'],
+    },
+    run: (a, signal) => webFetch(String(a.url), { signal, part: a.part, find: a.find }),
   },
 ]
+/** What other programs have this app do is on the list of everything that was done too. */
+const noted = shared.map(t => ({
+  ...t,
+  run: async (args: Record<string, unknown>, signal: AbortSignal) => {
+    const who = { chatId: '', messageId: randomUUID(), agent: 'Another program', modelName: '' }
+    const step = (state: 'running' | 'done' | 'failed') =>
+      record(who, { type: 'tool', id: who.messageId, name: t.name, args, state })
+    step('running')
+    try {
+      const r = await t.run(args, signal)
+      step('done')
+      return r
+    } catch (e) {
+      step('failed')
+      throw e
+    }
+  },
+}))
 
 const MODES = ['chat', 'code', 'image', 'video', 'agent']
 function readParts(b: Record<string, unknown>): db.Part[] {
@@ -222,8 +258,8 @@ const pick = async (b: Record<string, unknown>, mode: string) =>
   listModels().some(m => m.id === b.model) || isCloud(String(b.model))
     ? String(b.model)
     : modelFor(mode, Array.isArray(b.images) && b.images.length > 0)
-const titleOf = (p: db.Part[]) =>
-  (p.map(x => (x.type === 'text' ? x.text : '')).find(Boolean) ?? 'Picture').replace(/\s+/g, ' ').slice(0, 60)
+const oneLine = (text: string, most: number) => text.replace(/\s+/g, ' ').trim().slice(0, most)
+const titleOf = (p: db.Part[]) => oneLine(p.map(x => (x.type === 'text' ? x.text : '')).find(Boolean) ?? 'Picture', 60)
 
 type Handler = (b: Record<string, unknown>, id: string, q: URLSearchParams) => unknown
 const api: Record<string, Handler> = {
@@ -240,6 +276,8 @@ const api: Record<string, Handler> = {
       projects: db.listProjects(),
       workspace: placeFor('').folder,
       previewKey: PREVIEW,
+      /** Whether the app window has the Browser panel. */
+      browser: panel.here(),
       workflows: { image: listWorkflows('image'), video: listWorkflows('video') },
     }
   },
@@ -273,6 +311,7 @@ const api: Record<string, Handler> = {
     return {
       ...autostart(),
       name: settings().appName,
+      ground: ground(),
       activity: e.activity,
       loaded: !!e.loaded,
       waiting: [...runs.values()].some(r => !r.ended && r.pending.size > 0),
@@ -294,10 +333,38 @@ const api: Record<string, Handler> = {
   'POST setup/system': b => installSystem(String(b.id)),
   'POST access/forget': () => forget(),
   'POST setup/try': b => tryOut(String(b.what), AbortSignal.timeout(280_000)),
-  'GET chats/:id': (_b, id) => ({ chat: chatOrThrow(id), messages: db.getMessages(id), runId: runFor(id)?.id }),
+  'GET chats/:id': (_b, id) => {
+    const chat = chatOrThrow(id),
+      messages = db.getMessages(id)
+    return { chat, messages, runId: runFor(id)?.id, versions: db.versionsOf(id, messages), how: db.howOf(id) }
+  },
+  'GET search': (_b, _i, q) => search(q.get('q') ?? ''),
+  'POST chats/:id/title': (b, id) => {
+    const title = oneLine(String(b.title ?? ''), 120)
+    if (!title) throw new Error('Give the chat a name first.')
+    db.renameChat(chatOrThrow(id).id, title)
+    void readAll() // after a restart, a new name of the same length would not be noticed
+  },
+  'POST chats/:id/show': (b, id) => show(chatOrThrow(id), String(b.message)),
+  'POST chats/:id/again': async (b, id) => {
+    const run = await again(
+      chatOrThrow(id),
+      {
+        message: String(b.message),
+        parts: b.text === undefined ? undefined : readParts(b),
+        picked: String(b.picked ?? ''),
+        now: { model: String(b.model ?? ''), harness: String(b.harness || 'alcove'), size: b.size as object },
+        switches: switches(b),
+      },
+      (model, mode, pictures) => pick({ model, images: pictures ? [model] : [] }, mode),
+    )
+    return { chatId: id, runId: run.id }
+  },
   'DELETE chats/:id': (_b, id) => {
     runFor(id)?.ctl.abort()
     db.deleteChat(id)
+    dropPage(id)
+    void readAll() // its words leave the search too
   },
   'POST send': async b => {
     const mode = String(b.mode) as db.Mode
@@ -306,6 +373,7 @@ const api: Record<string, Handler> = {
       chat = b.chatId
         ? chatOrThrow(String(b.chatId))
         : db.createChat(mode, titleOf(parts), placeFor(String(b.projectId ?? '')).id)
+    if (!b.chatId) adoptPage(chat.id)
     const run = send(chat, parts, {
       mode,
       model: await pick(b, mode),
@@ -348,6 +416,7 @@ const api: Record<string, Handler> = {
     if (!f) throw new Error('That question is no longer open.')
     f(d as 'yes')
   },
+  'POST browser/clear': () => clearBrowser(),
   'POST desktop/stop': () => {
     runs.get(desktopOwner())?.ctl.abort()
     stopDesktop()
@@ -356,6 +425,8 @@ const api: Record<string, Handler> = {
   'GET hub/files': (_b, _i, q) => repoFiles(q.get('repo') ?? ''),
   'POST hub/download': b => startDownload(String(b.repo), String(b.file), String(b.kind)),
   'POST hub/stop': b => stopDownload(String(b.id)),
+  'GET models': () => listStored(),
+  'POST models/delete': b => deleteModel(String(b.id)),
   'GET connections': () => ({
     list: listConnections(),
     signInAddress: signInAddress(),
@@ -372,6 +443,20 @@ const api: Record<string, Handler> = {
   'POST providers': b => saveProvider(b),
   'POST providers/models': b => offeredModels(b),
   'DELETE providers/:id': (_b, id) => removeProvider(id),
+  'GET spending': () => spending(),
+  'POST spending': b => setLimits(b),
+  'POST spending/price': b => setPrice(b),
+  'GET undo': (_b, _i, q) => undoIn(q.get('chat') ?? ''),
+  'POST undo': b => {
+    const [step, reply, redo] = ['step', 'reply', 'redo'].map(k => (b[k] ? String(b[k]) : undefined))
+    return undo({ step, reply, redo }, b.how === 'all' || b.how === 'skip' ? b.how : 'ask')
+  },
+  'DELETE undo': () => forgetCopies(),
+  'GET activity': (_b, _i, q) => ({
+    ...listActivity({ kind: q.get('kind') ?? '', q: q.get('q') ?? '', before: Number(q.get('before')) || 0 }),
+    copies: keptCopies(),
+  }),
+  'DELETE activity': () => clearActivity(),
   'GET agents': () => listAgents(),
   'POST agents': b => addAgent(b),
   'DELETE agents/:id': (_b, id) => removeAgent(id),
@@ -381,8 +466,13 @@ const api: Record<string, Handler> = {
     return db.addProject(path.basename(folder), folder)
   },
   'DELETE projects/:id': (_b, id) => {
-    for (const c of db.listChats()) if (c.projectId === id) runFor(c.id)?.ctl.abort()
+    for (const c of db.listChats())
+      if (c.projectId === id) {
+        runFor(c.id)?.ctl.abort()
+        dropPage(c.id)
+      }
     db.removeProject(id)
+    void readAll()
     if (/^[\w-]{36}$/.test(id)) fs.rmSync(path.join(DATA, 'sandbox-home', id), { recursive: true, force: true })
   },
   'GET files': (_b, _i, q) =>
@@ -398,7 +488,7 @@ const api: Record<string, Handler> = {
 function duringScreenControl(key: string, id: string) {
   if (!desktopActive()) return
   if (
-    /^(POST settings|POST connections|DELETE connections|GET oauth|POST providers|DELETE providers|POST agents|DELETE agents|POST projects|DELETE projects|POST app\/autostart|POST hub|POST setup|POST flows|POST send)/.test(
+    /^(POST settings|POST connections|DELETE connections|GET oauth|POST providers|DELETE providers|POST agents|DELETE agents|POST projects|DELETE projects|POST app\/autostart|POST hub|POST setup|POST flows|POST send|POST chats\/:id\/again|POST models|POST spending|POST undo|DELETE undo|DELETE activity)/.test(
       key,
     ) ||
     (key === 'POST runs/:id/answer' && id !== desktopOwner())
@@ -451,6 +541,27 @@ async function signInCallback(res: ServerResponse, q: URLSearchParams) {
   )
 }
 
+/** The colour of the empty window, by day and by night. */
+const ground = () => {
+  const { look, theme } = settings(),
+    [day, night] = LOOKS[look]
+  return theme === 'light' ? [day, day] : theme === 'dark' ? [night, night] : [day, night]
+}
+/** The page, marked with the chosen look before anything is drawn, so that no other one shows for a moment. */
+function page(res: ServerResponse) {
+  const { look, theme } = settings(),
+    fixed = theme === 'light' || theme === 'dark' ? ` data-theme="${theme}"` : '',
+    marks = `data-look="${look}"${fixed} style="--ground:light-dark(${LOOKS[look]})"`
+  res.writeHead(200, {
+    'content-type': TYPES['.html'],
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': APP_CSP,
+    'referrer-policy': 'no-referrer',
+    'cache-control': 'no-store',
+  })
+  res.end(fs.readFileSync(path.join(DIST, 'index.html'), 'utf8').replace('<html', `<html ${marks}`))
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse) {
   // Only this exact address is served, which stops other sites from reaching the app through a borrowed name.
   if (req.headers.host !== `${HOST}:${PORT}`) {
@@ -468,7 +579,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       res.writeHead(405).end()
       return
     }
-    return serveMcp(req, res, await readBody(req), shared)
+    return serveMcp(req, res, await readBody(req), noted)
   }
   if (p === '/oauth/callback' && req.method === 'GET') return signInCallback(res, url.searchParams)
   if (p.startsWith('/preview/')) {
@@ -523,12 +634,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   const f = path.join(DIST, path.normalize(p)),
     ok = f.startsWith(DIST + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()
-  const target = ok ? f : path.join(DIST, 'index.html')
-  if (!fs.existsSync(target)) {
+  const index = path.join(DIST, 'index.html')
+  if (!fs.existsSync(index)) {
     res.writeHead(500, { 'content-type': 'text/plain' }).end('The interface is not built. Run: npm run build')
     return
   }
-  file(req, res, target, {
+  if (!ok || f === index) return page(res)
+  file(req, res, f, {
     'content-security-policy': APP_CSP,
     'referrer-policy': 'no-referrer',
     'cache-control': p.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache',
@@ -647,9 +759,20 @@ sockets.model = path.join(RUN, 'model.sock')
 fs.rmSync(sockets.model, { force: true })
 modelGate.listen(sockets.model)
 setBrowserProxy(proxies.port)
+startPanel(proxies.port).catch(e => console.error(e))
+/** The pages of chats that are at work stay, also while a question waits for the user. */
+const atWork = () => [...runs.values()].filter(r => !r.ended).map(r => r.chatId)
+setInterval(() => restPages(10 * 60_000, atWork()), 60_000).unref()
+onFree(() => restPages(0, atWork()))
 setMcpProxy(proxies.socket)
 setSignInAddress(`${ORIGIN}/oauth/callback`)
 db.closeInterrupted()
+tidyActivity()
+tidySpending()
+void mend((s, changes) => {
+  const who = { chatId: s.chat, messageId: s.message, agent: 'Another agent', modelName: '' }
+  recordFiles(who, s.id, changes, s.id === s.message)
+})
 tidyInstalls()
 endOutside() // what an Alcove that crashed left running
 // Someone who can use the app already is not sent through the first steps.
@@ -664,6 +787,7 @@ server.listen(PORT, HOST, () => {
   fs.writeFileSync(path.join(RUN, 'link'), `${ORIGIN}/?key=${TOKEN}`, { mode: 0o600 })
   console.log(`Alcove is running at ${ORIGIN}`)
   void connectAll()
+  void readAll()
   refreshAutostart()
 })
 let closing = false
@@ -683,6 +807,10 @@ async function quit() {
   process.exit(0)
 }
 process.on('exit', shutdownEngine)
+// The window crashed. Without it there is no Browser panel, so the next one starts a new server, unless work goes on.
+process.once('disconnect', () => {
+  if (!atWork().length && !loading()) void quit()
+})
 for (const e of ['uncaughtException', 'unhandledRejection'] as const)
   process.on(e, x => console.error(new Date().toISOString(), e, x))
 process.on('SIGINT', quit)

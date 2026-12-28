@@ -6,7 +6,8 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import type { AddressInfo } from 'node:net'
-import { guardedGet, isPublicAddress, pageText, startProxies, htmlToText } from '../server/net.ts'
+import { guardedGet, isPublicAddress, readHtml, startProxies } from '../server/net.ts'
+import { readPage } from '../server/reader.ts'
 import { runCommand } from '../server/sandbox.ts'
 import { describeWrite, listInside, openInside, readInside, writeInside } from '../server/files.ts'
 import { visible } from '../server/visible.ts'
@@ -66,7 +67,7 @@ test('page fetching refuses this computer in every spelling', async () => {
 test('page fetching reaches the public web', async () => {
   const p = await guardedGet('https://example.com/')
   assert.equal(p.status, 200)
-  assert.match(htmlToText(p.body.toString(), p.url), /Example Domain/)
+  assert.match(JSON.stringify(readPage(p.body.toString(), p.url)), /Example Domain/)
 })
 test('sandbox: runs commands and writes to the workspace', async () => {
   const r = await run('echo hello > a.txt && cat a.txt && id -un')
@@ -136,9 +137,9 @@ test('attack: a named pipe or a slow page does not freeze the app', async () => 
   await run('mkfifo pipe')
   assert.throws(() => readInside(ws, 'pipe'))
   const t0 = Date.now()
-  await pageText('<script '.repeat(400_000), 'https://x.example/').catch(() => '')
+  await readHtml('<script '.repeat(400_000), 'https://x.example/').catch(() => '')
   assert.ok(Date.now() - t0 < 6000)
-  assert.match(await pageText('<title>T</title><p>hello</p>', 'https://x.example/'), /hello/)
+  assert.match(JSON.stringify(await readHtml('<p>hello</p>', 'https://x.example/')), /hello/)
 })
 test('sandbox: time limit stops the command and its children', async () => {
   const t0 = Date.now()

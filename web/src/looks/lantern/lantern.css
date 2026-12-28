@@ -1,0 +1,601 @@
+/* Lantern: glass in front of light. */
+@scope (:root[data-look='lantern']) {
+  /* Start page and prompt box -------------------------------------------------------- */
+  /* Leaves the lit window beside them free */
+  @media (min-width: 1241px) {
+    .home h1 {
+      max-width: 560px;
+    }
+    .lead {
+      max-width: 460px;
+    }
+  }
+  /* The ends of these can lie on the light. */
+  .lead,
+  .composer.start .modes button:not([aria-checked='true'], :hover) {
+    color: light-dark(var(--soft), #dbe1e2);
+  }
+  .modes button[aria-checked='true'] {
+    background: var(--fill);
+    box-shadow: var(--raised);
+  }
+  .prompt {
+    border: 0;
+    background: var(--frost);
+    backdrop-filter: blur(22px);
+  }
+  /* The edge of the glass, brightest where the light falls on it */
+  .prompt::after,
+  .change::after,
+  .wizard footer::after {
+    position: absolute;
+    inset: 0;
+    padding: 1.5px;
+    border-radius: inherit;
+    background: var(--rim);
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    pointer-events: none;
+    content: '';
+  }
+  .send {
+    background: var(--fill);
+    box-shadow: var(--raised);
+  }
+  .send:disabled {
+    box-shadow: none;
+  }
+  .attached button {
+    background: var(--glass); /* readable on any picture */
+  }
+
+  /* Conversation ------------------------------------------------------------------------ */
+  .asked {
+    background: var(--lit);
+    box-shadow: var(--raised);
+  }
+  .change {
+    border: 0;
+    background: var(--lit);
+    box-shadow: var(--shadow);
+  }
+  .versions {
+    background: var(--surface);
+    box-shadow: var(--raised);
+  }
+  /* A step that waits for a yes is lit from behind. */
+  .tool.waiting {
+    position: relative;
+    overflow: visible;
+    border-color: color-mix(in srgb, var(--lamp) 62%, transparent) color-mix(in srgb, var(--lamp) 62%, transparent)
+      color-mix(in srgb, var(--lamp) 30%, transparent) color-mix(in srgb, var(--lamp) 30%, transparent);
+    background: linear-gradient(
+      205deg,
+      light-dark(#ffefd0, color-mix(in srgb, var(--lamp) 30%, #1f2325)),
+      light-dark(#ffffff, #212527) 78%
+    );
+    --lamp: var(--lamp-image);
+  }
+  .tool.waiting::before {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow:
+      6px -10px 64px light-dark(#ffb84d80, #e79a3f47),
+      12px -22px 150px light-dark(#ffb84d73, #e79a3f3d);
+    animation: lantern-breathe 2.4s 6 alternate; /* then it waits as quietly as the rest */
+    content: '';
+  }
+  .tool-making {
+    padding: 0 14px 14px;
+  }
+  .model {
+    background: light-dark(#e6ecf0, #131618);
+  }
+
+  /* Controls ------------------------------------------------------------------------------ */
+  .button {
+    box-shadow: var(--raised);
+  }
+  .button:hover:not(:disabled) {
+    background: var(--lit);
+  }
+  .button.solid {
+    box-shadow: -1px 2px 4px -1px light-dark(#1b2c3566, #00000080);
+  }
+  .button.solid:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 86%, var(--bg));
+  }
+  .button:is(.danger, .ghost) {
+    box-shadow: none;
+  }
+  .button.danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bad) 12%, transparent);
+  }
+  .button.ghost:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .select.field {
+    box-shadow: var(--raised);
+  }
+  .input {
+    background: var(--field);
+    box-shadow: var(--pressed-in);
+  }
+  :is(.search, .browser .files-head) .input:not(:focus-visible) {
+    background: var(--sunk);
+  }
+  .switch input {
+    box-shadow: var(--pressed-in);
+  }
+  .switch input::after {
+    box-shadow: -1px 1px 2px #0005;
+    transition: transform 0.22s var(--ease);
+  }
+  progress::-webkit-progress-value {
+    background: var(--fill);
+  }
+  progress:indeterminate {
+    animation: pulse 0.9s steps(9) infinite alternate;
+  }
+  .popup,
+  .dialog {
+    border: 1px solid;
+    border-color: var(--rim-top) var(--rim-top) var(--rim-low) var(--rim-low);
+    background: var(--glass);
+    backdrop-filter: blur(18px);
+  }
+  .dialog {
+    backdrop-filter: blur(24px);
+  }
+  .dialog::backdrop {
+    background: light-dark(#17222778, #0009);
+  }
+  .arch-fill {
+    fill: var(--fill);
+    transition: transform 1.2s cubic-bezier(0.3, 0.8, 0.4, 1);
+  }
+  .arch.busy .arch-fill path {
+    animation: wave 3.2s steps(32) infinite;
+  }
+  .dot {
+    background: var(--dot, var(--accent));
+  }
+
+  /* Panes ------------------------------------------------------------------------------------ */
+  .sidebar {
+    border-right: 1px solid;
+    border-image: var(--edge-lit) 1;
+    background: var(--side);
+    box-shadow: 1px 0 0 light-dark(#1b2c3518, #0000006b);
+  }
+  .nav button[aria-current],
+  .side-item[aria-current],
+  .found > section[aria-current] {
+    background: var(--lit);
+    box-shadow: var(--raised);
+  }
+  .side-list.projects .side-item[aria-current]:not(:hover) {
+    box-shadow: none;
+  }
+  .side-item .dot {
+    --dot: var(--fill);
+  }
+  .banner {
+    background: color-mix(in srgb, var(--bad) 14%, var(--glass)); /* it can lie on the light itself */
+  }
+  .files {
+    border-left: 1px solid;
+    border-image: var(--edge-lit) 1;
+    background: light-dark(var(--side), var(--glass)); /* by night the lamp stands right behind it */
+    backdrop-filter: blur(26px);
+    box-shadow: -1px 0 0 light-dark(#1b2c3518, #0000006b);
+  }
+  @media (max-width: 1100px) {
+    .files {
+      background: var(--glass);
+      box-shadow: var(--shadow);
+    }
+  }
+  @media (max-width: 860px) {
+    .sidebar {
+      background: var(--glass);
+      backdrop-filter: blur(20px);
+    }
+  }
+  /* The browser: a window with its blinds half open. The light comes through while a page opens, and is out when none can. */
+  .browser-view {
+    width: 92px;
+    height: 149px;
+    margin: 0 0 14px -4px; /* the drawing starts a little inside, and stands above the first letter */
+    background: linear-gradient(200deg, var(--lamp), color-mix(in srgb, var(--lamp) 40%, transparent));
+    mask: url('./blinds.svg') 0 0 / 100% 100%;
+    transform: skewY(-11deg);
+    transition: opacity 0.6s;
+  }
+  .browser-view[data-state='opening'] {
+    animation: lantern-breathe 1.6s infinite alternate;
+  }
+  .browser-view[data-state='problem'] {
+    --lamp: var(--idle);
+    opacity: 0.45;
+  }
+  /* Lit from the side the lantern hangs on */
+  .browser-line[data-mode] {
+    background: linear-gradient(260deg, color-mix(in srgb, var(--lamp) 30%, transparent), transparent 80%);
+  }
+  .browser-loading.on::after {
+    background: var(--fill);
+    box-shadow: 0 0 8px var(--lamp);
+  }
+  .toolbar .button > .dot {
+    background: var(--fill);
+  }
+  /* What a page is about lies on one sheet of glass, with its parts set apart by grooves. */
+  .page-inner {
+    gap: 26px;
+  }
+  .sheet {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+    padding: 28px;
+    border: 1px solid;
+    border-color: var(--rim-top) var(--rim-top) var(--rim-low) var(--rim-low);
+    border-radius: 20px;
+    /* By night it is denser, because the lamp stands behind the small words that pass it. */
+    background: light-dark(var(--sheet), color-mix(in srgb, var(--glass) 50%, transparent));
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(22px);
+  }
+  @media (max-width: 600px) {
+    .sheet {
+      padding: 20px 14px;
+    }
+  }
+  .sheet > .section + .section {
+    padding-top: 28px;
+    border-top: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 var(--groove);
+  }
+  .sheet .section > .list:last-child > .item:last-child {
+    border-bottom: 0; /* the groove of the next part follows */
+  }
+  /* A small lit window, so an empty page does not look broken */
+  .empty::before {
+    display: block;
+    width: 63px;
+    height: 102px;
+    margin: 2px 0 16px;
+    background: linear-gradient(200deg, var(--lamp), color-mix(in srgb, var(--lamp) 40%, transparent));
+    mask: url('./blinds.svg') 0 0 / 100% 100%;
+    transform: skewY(-11deg);
+    content: '';
+  }
+  /* The window of each choice of effects: bright, dimmed, or with the light out */
+  .lit {
+    width: 60px;
+    overflow: visible;
+    fill: var(--lamp-chat);
+    transform: skewY(-9deg);
+  }
+  .lit[data-lit='full'] {
+    filter: drop-shadow(0 0 7px var(--lamp-chat));
+  }
+  .lit[data-lit='calm'] {
+    opacity: 0.6;
+  }
+  .lit[data-lit='off'] {
+    opacity: 0.55;
+    fill: var(--idle);
+  }
+
+  /* The first start ------------------------------------------------------------------------------ */
+  .wizard-rail {
+    border-right: 1px solid;
+    border-image: var(--edge-lit) 1;
+    background: var(--side);
+  }
+  .card .note {
+    color: light-dark(var(--soft), #cbd3d5); /* readable where the light shines through */
+  }
+  .wizard footer {
+    border: 0;
+    border-radius: 20px;
+    background: var(--frost);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(22px);
+  }
+
+  /* The light: through blinds onto the wall, behind the glass ------------------------------------- */
+  .lantern {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    overflow: hidden;
+    background: url('./grain.png') 0 0 / 128px;
+    pointer-events: none;
+  }
+  .lantern-sway {
+    position: absolute;
+    inset: 0;
+    /* Slow enough that a few steps a second look smooth, which leaves the graphics card alone in between. */
+    animation: lantern-sway 40s steps(200) infinite alternate;
+  }
+  .light {
+    position: absolute;
+    inset: 0;
+    transform: skewY(-11deg);
+    transform-origin: calc(100% - var(--right) - 210px) 0;
+    --right: max(-40px, (100% - 264px - var(--column)) / 2 - 76px);
+    --glow: 1;
+    transition:
+      transform 1.1s var(--ease),
+      opacity 0.9s ease,
+      visibility 0.9s;
+    /* A new light passes over the wall the way headlights do: in from the right, and the last one leaves to the left. */
+    @starting-style {
+      transform: translateX(170px) skewY(-16deg);
+      opacity: 0;
+    }
+  }
+  /* In a chat the lantern stands behind the prompt box, which moves down. On other pages it lights the title. */
+  [data-at='chat'] .light {
+    transform: translateY(calc(85vh - 165px)) skewY(-11deg);
+    opacity: 0.85;
+  }
+  [data-at='page'] .light {
+    transform: translateY(calc(-15vh - 385px)) skewY(-11deg);
+  }
+  /* At the first start it falls beside the questions. */
+  [data-at='setup'] .light {
+    --right: max(-110px, (100% - 938px) / 2 - 250px);
+  }
+  .lantern .light.out {
+    transform: translateX(-150px) skewY(-7deg);
+    opacity: 0;
+    visibility: hidden;
+  }
+  .light::before,
+  .light::after {
+    position: absolute;
+    content: '';
+  }
+  /* What the light spills on the wall around itself */
+  .light::before {
+    top: calc(15vh - 230px);
+    right: calc(var(--right) - 250px);
+    width: 920px;
+    height: 1000px;
+    background: radial-gradient(closest-side, var(--near), var(--far) 46%, transparent);
+    --near: light-dark(
+      color-mix(in srgb, color-mix(in srgb, var(--lamp) 58%, #fff) 72%, transparent),
+      color-mix(in srgb, var(--lamp) 25%, transparent)
+    );
+    --far: light-dark(
+      color-mix(in srgb, color-mix(in srgb, var(--lamp) 55%, #fff) 26%, transparent),
+      color-mix(in srgb, var(--lamp) 10%, transparent)
+    );
+  }
+  /* The light itself, brightest where the lantern hangs behind the blinds */
+  .light::after {
+    top: calc(15vh - 70px);
+    right: var(--right);
+    width: 420px;
+    height: 680px;
+    background: radial-gradient(70% 52% at 60% 38%, var(--hot), var(--warm) 55%, var(--dim));
+    mask: url('./blinds.svg') 0 0 / 100% 100%;
+    --hot: light-dark(#fffefb, color-mix(in srgb, var(--core) calc(var(--glow) * 74%), transparent));
+    --warm: light-dark(
+      color-mix(in srgb, var(--lamp) 7%, #fffffff2),
+      color-mix(in srgb, var(--lamp) calc(var(--glow) * 58%), transparent)
+    );
+    --dim: light-dark(
+      color-mix(in srgb, var(--lamp) 16%, #ffffffb8),
+      color-mix(in srgb, var(--lamp) calc(var(--glow) * 26%), transparent)
+    );
+    --core: color-mix(in srgb, var(--lamp) 62%, #fff0d2);
+  }
+  /* Where the window has no room beside the text, the lamp is turned down so the text stays easy to read. */
+  @media (max-width: 1240px) {
+    .light {
+      --glow: 0.34;
+    }
+  }
+  @media (max-width: 860px) {
+    .light {
+      --right: max(-150px, 50% - 330px);
+      --glow: 0.2;
+    }
+  }
+
+  /* The questions of the first start take the whole width sooner. */
+  @media (max-width: 1240px) {
+    [data-at='setup'] .light {
+      --glow: 0.1;
+    }
+  }
+
+  /* While the AI works, the lantern breathes. */
+  .lantern.busy .lantern-sway {
+    animation:
+      lantern-sway 40s steps(200) infinite alternate,
+      lantern-breathe 2.4s infinite alternate;
+    animation-play-state: paused, running;
+  }
+  /* Everything that goes on for as long as the AI works moves ten times a second. That looks smooth on soft light and
+     small things, and is a sixth of the drawing or less. */
+
+  /* A tiny window whose blinds open and close ------------------------------- */
+  .lamp {
+    display: grid;
+    flex: none;
+    grid-template-rows: repeat(4, 2.5px);
+    gap: 1.5px;
+    align-content: end;
+    width: 14px;
+    height: 18px;
+    padding: 2px;
+    border-radius: 7px 7px 2px 2px;
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    overflow: hidden;
+  }
+  .lamp b {
+    border-radius: 1px;
+    background: var(--accent);
+    animation: lantern-slat 1.2s steps(12) infinite alternate;
+  }
+  .lamp b:nth-child(3) {
+    animation-delay: -0.9s;
+  }
+  .lamp b:nth-child(2) {
+    animation-delay: -0.6s;
+  }
+  .lamp b:nth-child(1) {
+    margin-inline: 1.5px;
+    animation-delay: -0.3s;
+  }
+
+  /* A picture that is being made: behind the blinds, light rises in the arch as far as the work has come ----- */
+  .making {
+    position: relative;
+    display: grid;
+    place-items: end center;
+    /* As large as the picture will be */
+    width: min(100%, 62vh * var(--ratio));
+    aspect-ratio: var(--ratio);
+    overflow: hidden;
+    border-radius: 12px;
+    background: light-dark(#bccad3, #0b0d0e);
+    container-type: size;
+  }
+  .making-arch {
+    width: 74cqh;
+    height: 92cqh;
+    overflow: hidden;
+    border-radius: 37cqh 37cqh 0 0;
+    background: color-mix(in srgb, var(--lamp) 15%, transparent);
+    filter: blur(3px);
+  }
+  .making-arch i {
+    display: block;
+    height: 100%;
+    background: radial-gradient(80% 62% at 56% 46%, var(--hot), var(--warm) 80%);
+    mask: linear-gradient(transparent, #000 16%);
+    transform: translateY(calc((1 - var(--share)) * 100%));
+    transition: transform 1.4s var(--ease);
+    --hot: light-dark(#fffdf7, color-mix(in srgb, var(--lamp) 50%, #fff0d2));
+    --warm: light-dark(color-mix(in srgb, var(--lamp) 45%, #fff), color-mix(in srgb, var(--lamp) 82%, #000));
+  }
+  /* What the light leaves on the blinds, and their two cords */
+  .making::after {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    background: radial-gradient(74cqh 80cqh at 50% 74%, var(--lamp), transparent);
+    opacity: calc(0.06 + var(--share) * 0.3);
+    transition: opacity 1.4s ease;
+    pointer-events: none;
+    content: '';
+  }
+  .making::before {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 21%,
+      var(--cord) 0 calc(21% + 2px),
+      transparent 0 79%,
+      var(--cord) 0 calc(79% + 2px),
+      transparent 0
+    );
+    content: '';
+    --cord: light-dark(#a9b6be, #0b0d0e);
+  }
+
+  /* The blinds. In front of a finished picture they open. */
+  .slats {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-auto-rows: 1fr;
+    pointer-events: none;
+  }
+  .slats i {
+    background: linear-gradient(var(--lit-edge), var(--slat) 14% 60%, var(--shade));
+    transform: scaleY(0.5);
+    --slat: light-dark(#e9eff2, #1f2427);
+    --lit-edge: light-dark(#fff, #434b50);
+    --shade: light-dark(#cad4da, #14181a);
+  }
+  .unveil {
+    position: relative;
+    overflow: hidden;
+    border-radius: 12px;
+    background: light-dark(#b9c5cc, #0b0d0e);
+  }
+  .unveil.gone {
+    overflow: visible;
+    background: none;
+  }
+  .unveil > :first-child {
+    transition: opacity 0.7s ease;
+  }
+  .unveil.shut > :first-child {
+    opacity: 0;
+  }
+  .unveil.open .slats {
+    animation: lantern-stay 1.9s;
+  }
+  .unveil.open .slats i {
+    animation: lantern-open-slat 0.9s cubic-bezier(0.6, 0, 0.2, 1) calc(0.2s + (13 - var(--i)) * 55ms) both;
+  }
+}
+
+@keyframes lantern-sway {
+  from {
+    transform: translate(16px, -8px) skewY(0.7deg);
+  }
+  to {
+    transform: translate(-22px, 10px) skewY(-1.1deg);
+  }
+}
+
+@keyframes lantern-breathe {
+  from {
+    animation-timing-function: steps(6);
+  }
+  25% {
+    opacity: 0.9;
+    animation-timing-function: steps(12);
+  }
+  75% {
+    opacity: 0.44;
+    animation-timing-function: steps(6);
+  }
+  to {
+    opacity: 0.34;
+  }
+}
+
+@keyframes lantern-slat {
+  from {
+    transform: scaleY(0.25);
+    opacity: 0.35;
+  }
+}
+
+@keyframes lantern-stay {
+  to {
+    visibility: visible;
+  }
+}
+
+@keyframes lantern-open-slat {
+  to {
+    transform: scaleY(0);
+  }
+}

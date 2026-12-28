@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { asAdmin, canAsk, NotGiven } from './admin.ts'
+import { panel } from './browser-panel.ts'
 import { enginesDir, harnessDir, ROOT, settings } from './config.ts'
 
 const PATHS = [...(process.env.PATH ?? '').split(':'), '/usr/bin', '/usr/local/bin', '/bin']
@@ -149,6 +150,7 @@ export function browserPath(): string {
 }
 let browserSeen = { at: 0, ok: false }
 export const hasBrowser = () => {
+  if (panel.here()) return true
   if (Date.now() - browserSeen.at > 5000) {
     try {
       browserPath()

@@ -1,5 +1,7 @@
 /* The first start: steps on the left, one question at a time beside them. The arch fills as the download does. */
 .wizard {
+  position: relative;
+  isolation: isolate; /* the scenery of a look lies behind it, or behind its main part */
   display: grid;
   grid-template-columns: 250px minmax(0, 1fr);
   height: 100dvh;
@@ -35,6 +37,8 @@
   font-weight: 600;
 }
 .wizard-main {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
@@ -53,11 +57,14 @@
   letter-spacing: -0.015em;
 }
 .wizard footer {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  padding: 16px 48px;
+  width: min(640px, 100% - 96px);
+  margin: 0 48px 24px;
+  padding: 14px;
   border-top: 1px solid var(--line);
 }
 
@@ -109,8 +116,8 @@
   border-radius: 50%;
 }
 :is([aria-checked='true'], [aria-pressed='true']) > .tick {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--fill, var(--accent));
+  background: var(--fill, var(--accent)); /* a look can have a colour of its own for what is filled */
   color: var(--on-accent);
 }
 
@@ -172,7 +179,8 @@
     padding: 28px 20px;
   }
   .wizard footer {
-    padding: 12px 20px;
+    width: calc(100% - 24px);
+    margin: 0 12px 12px;
   }
   .card > svg {
     display: none;

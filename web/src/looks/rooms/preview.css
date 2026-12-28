@@ -1,0 +1,55 @@
+.rooms-preview {
+  .wall {
+    fill: light-dark(#f5e2d5, #2b1d23);
+  }
+  .sun {
+    fill: light-dark(#fff4e5, #39282e);
+  }
+  .floor {
+    fill: light-dark(#cbcde6, #191a30);
+  }
+  .floor-sun {
+    fill: light-dark(#ece7ea, #22284f);
+  }
+  .frame {
+    fill: light-dark(#fffaf3, #6b5057);
+  }
+  .room {
+    fill: light-dark(#dfe4f2, #cfd6ec);
+  }
+  .side {
+    fill: light-dark(#edd1c1, #211518);
+  }
+  .title {
+    stroke: light-dark(#2d1820, #f8eadf);
+  }
+  .lines {
+    stroke: light-dark(#b0988c, #7b6167);
+  }
+  .box {
+    fill: light-dark(#fffaf3, #3a2930);
+  }
+  .tiles {
+    stroke: #fff4e6;
+    stroke-width: 3px;
+    stroke-dasharray: 3 3;
+    stroke-linecap: butt;
+  }
+  .leaves {
+    animation: rooms-open 5.5s ease-in-out backwards;
+  }
+  /* The first door is the open one, as on the start page. */
+  g:first-of-type > .leaves {
+    opacity: 0;
+    animation: none;
+  }
+}
+@keyframes rooms-open {
+  8%,
+  26% {
+    opacity: 0;
+  }
+  34% {
+    opacity: 1;
+  }
+}

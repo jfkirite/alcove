@@ -1,0 +1,91 @@
+/* Rooms: plaster, paint and tiles, and the sun that falls on them. */
+@scope (:root[data-look='rooms']) {
+  :scope {
+    /* The house: walls of warm plaster by day, fig by night. */
+    --bg: light-dark(#f5e2d5, #2b1d23);
+    --surface: light-dark(#fffaf3, #3a2930);
+    --sunk: light-dark(#edd1c1, #211518);
+    --well: light-dark(#f9eae0, #211518);
+    --ink: light-dark(#2d1820, #f8eadf);
+    --soft: light-dark(#64494c, #cbb1ad);
+    --line: light-dark(#debaa7, #543e46);
+    --edge: light-dark(#917168, #9a7f80);
+    --niche: light-dark(#fffaf3, #3f2d34);
+    /* Where the sun falls, and the shadow it leaves. Both have hard edges. */
+    --lit: light-dark(#fff4e5, #39282e);
+    --shade: light-dark(#d7ab97, #150b0e);
+    --sky: light-dark(#8fd0ee, #24356e);
+    /* The lime white of door frames. */
+    --trim: light-dark(#fffaf3, #6b5057);
+
+    /* Each kind of work as words and lines, readable on every wall. */
+    --chat: light-dark(#1f4cc0, #a3bfff);
+    --code: light-dark(#0a5f49, #6fd6b0);
+    --image: light-dark(#7d4600, #ffc262);
+    --video: light-dark(#a31f4b, #ff9fb8);
+    --agent: light-dark(#6335a8, #cfb4ff);
+    --idle: light-dark(#6c5054, #b89d9b);
+    --bad: light-dark(#a8261c, #ff9d90);
+    --on-accent: light-dark(#fff, #1e1317);
+
+    /* The paint of its door and tiles, the same by day and by night. */
+    --paint-chat: #2657d8;
+    --paint-code: #0b7d5e;
+    --paint-image: #f2a51f;
+    --paint-video: #d23560;
+    --paint-agent: #7445cb;
+    --on-paint: #fff;
+
+    /* Which way shadows fall: 1 in the morning, 0 at noon, -1 in the evening. The look sets it by the clock. */
+    --sun: 0.6;
+    --cast: calc(var(--sun) * 7px) 7px 0 var(--shade);
+    --shadow: var(--cast);
+    --found: light-dark(#f2a51f73, #f2a51f59);
+
+    --paint: var(--paint-chat);
+    --tiles: url('./tiles/chat.svg');
+    --hover: color-mix(in srgb, var(--ink) 8%, transparent);
+
+    /* Things that stand in the room have round shoulders and square feet, as an arch does. */
+    --radius: 10px 10px 3px 3px;
+    --radius-large: 16px 16px 4px 4px;
+
+    /* A piece that clicks into place: quick, and a hair too far before it sits. */
+    --click: cubic-bezier(0.3, 1.5, 0.5, 1);
+    --swing: cubic-bezier(0.5, 0, 0.15, 1);
+  }
+
+  /* The floor of a room takes its colour from the tiles. */
+  :scope,
+  [data-mode] {
+    --floor: light-dark(color-mix(in srgb, var(--paint) 24%, #fff2ea), color-mix(in srgb, var(--paint) 17%, #160d10));
+    --lit-floor: light-dark(
+      color-mix(in srgb, var(--paint) 9%, #fff6ec),
+      color-mix(in srgb, var(--paint) 26%, #21161a)
+    );
+  }
+  [data-mode] {
+    --on-paint: #fff;
+  }
+  [data-mode='chat'] {
+    --paint: var(--paint-chat);
+    --tiles: url('./tiles/chat.svg');
+  }
+  [data-mode='code'] {
+    --paint: var(--paint-code);
+    --tiles: url('./tiles/code.svg');
+  }
+  [data-mode='image'] {
+    --paint: var(--paint-image);
+    --on-paint: #2d1820;
+    --tiles: url('./tiles/image.svg');
+  }
+  [data-mode='video'] {
+    --paint: var(--paint-video);
+    --tiles: url('./tiles/video.svg');
+  }
+  [data-mode='agent'] {
+    --paint: var(--paint-agent);
+    --tiles: url('./tiles/agent.svg');
+  }
+}

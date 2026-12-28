@@ -1,28 +1,10 @@
-/* Every colour, size and typeface in the app comes from here. */
+/* Sizes, typefaces and what the colours are for. The colours themselves come from the chosen look: looks/<name>/tokens.css. */
 :root {
-  --bg: light-dark(#f3f5f2, #1b2321);
-  --surface: light-dark(#fbfcfa, #232d2a);
-  --sunk: light-dark(#e8ece7, #151c1a);
-  --ink: light-dark(#1c2523, #e6ece8);
-  --soft: light-dark(#55625e, #a3b0ab);
-  --line: light-dark(#d5dcd6, #35413d);
-  --edge: light-dark(#7f8c86, #7b8a84);
-
-  --chat: light-dark(#2b59b8, #8cb0ff);
-  --code: light-dark(#186a50, #6fcfae);
-  --image: light-dark(#8d4c07, #f0ac60);
-  --video: light-dark(#a63562, #f293b8);
-  --agent: light-dark(#6a45ab, #c0a2f5);
-  --idle: light-dark(#6b7974, #93a19c);
-  --bad: light-dark(#b3322a, #ff9a90);
-  --on-accent: light-dark(#fff, #151c1a);
-  --shadow: 0 12px 32px -12px light-dark(#1c252340, #0009);
   color-scheme: light dark;
 
   /* The colour of the current kind of work. data-mode changes it. */
   --accent: var(--chat);
   --hover: color-mix(in srgb, var(--ink) 7%, transparent);
-  --tint: color-mix(in srgb, var(--accent) 12%, transparent);
 
   --font-ui: 'Hanken Grotesk Variable', system-ui, sans-serif;
   --font-read: 'Literata Variable', Georgia, serif;
@@ -34,6 +16,10 @@
   --round: 999px;
   --column: 760px;
   --scrollbar: 10px;
+  --sign: 8px; /* the width of a small sign such as .dot */
+
+  /* Behind words that a search found. */
+  --found: color-mix(in srgb, var(--image) 26%, transparent);
 }
 
 :root[data-theme='light'] {
@@ -43,6 +29,7 @@
   color-scheme: dark;
 }
 
+:root,
 [data-mode] {
   --tint: color-mix(in srgb, var(--accent) 12%, transparent);
 }

@@ -1,5 +1,5 @@
 // The messages of a chat, with every step an agent takes.
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { visible } from '../../server/visible.ts'
 import { about, api, type Message, type Part, type ToolPart } from './api.ts'
 import { Button, CopyButton } from './components/controls.tsx'
@@ -7,11 +7,18 @@ import { Icon } from './components/Icon.tsx'
 import { Markdown } from './components/Markdown.tsx'
 import { ModelView } from './components/ModelView.tsx'
 import { Sound } from './components/Sound.tsx'
+import { shell } from './shell.ts'
+import { AnswerTools, Asked } from './components/Turn.tsx'
+import type { Turns } from './turns.ts'
+import { useLook } from './looks/index.ts'
+import type { Size } from './looks/look.tsx'
+import { UndoReply, UndoStep } from './Undo.tsx'
 
 /** What each tool is called on screen, and the one detail worth showing beside it. */
 const TOOLS: Record<string, [name: string, detail?: string]> = {
   web_search: ['Search the web', 'query'],
   web_fetch: ['Read page', 'url'],
+  weather: ['Look up the weather', 'place'],
   open_app: ['Open app', 'name'],
   browser_open: ['Open in browser', 'url'],
   browser_read: ['Read browser page'],
@@ -39,7 +46,7 @@ const TOOLS: Record<string, [name: string, detail?: string]> = {
   desktop_scroll: ['Scroll your screen'],
 }
 // The steps of other agents are named in whole phrases, such as a command or a file, which stay as they are.
-const nameOf = (tool: string) =>
+export const nameOf = (tool: string) =>
   TOOLS[tool]?.[0] ?? visible(/\s/.test(tool) ? tool : tool.replace(/__/g, ': ').replace(/_/g, ' '))
 const STATES: Record<ToolPart['state'], string> = {
   waiting: 'Waiting for you',
@@ -65,8 +72,17 @@ function fileName(prompt: unknown, file: string) {
   return `${words?.slice(0, 8).join('-').slice(0, 60) || 'alcove'}${file.slice(file.lastIndexOf('.'))}`
 }
 
-type MediaProps = { file: string; prompt?: unknown; onAnimate?: (file: string) => void }
-function Media({ file, prompt, onAnimate }: MediaProps) {
+type MediaProps = {
+  file: string
+  prompt?: unknown
+  /** The size of the frame it was made in, if that is known. */
+  size?: Size
+  /** It was finished just now, in front of the user. */
+  fresh?: boolean
+  onAnimate?: (file: string) => void
+}
+function Media({ file, prompt, size, fresh = false, onAnimate }: MediaProps) {
+  const look = useLook()
   const src = `/media/${file}`
   const kind = kindOf(file)
   const download = (
@@ -84,9 +100,13 @@ function Media({ file, prompt, onAnimate }: MediaProps) {
   }
   return (
     <figure className="media">
-      {kind === 'video' && <video src={src} controls loop playsInline />}
-      {kind === 'sound' && <Sound src={src} />}
-      {kind === 'picture' && <img src={src} alt="Generated result" />}
+      {kind === 'sound' ? (
+        <Sound src={src} />
+      ) : (
+        <look.Made size={size} fresh={fresh}>
+          {kind === 'video' ? <video src={src} controls loop playsInline /> : <img src={src} alt="Generated result" />}
+        </look.Made>
+      )}
       <figcaption>
         {download}
         {onAnimate && kind === 'picture' && (
@@ -121,6 +141,7 @@ const bodyOf = (p: ToolPart) =>
 
 type StepProps = { part: ToolPart; runId?: string; open: boolean; onAnimate: (file: string) => void }
 function Step({ part: p, runId, open: openAtFirst, onAnimate }: StepProps) {
+  const look = useLook()
   const [open, setOpen] = useState(openAtFirst)
   useEffect(() => setOpen(openAtFirst), [openAtFirst])
 
@@ -130,19 +151,37 @@ function Step({ part: p, runId, open: openAtFirst, onAnimate }: StepProps) {
   const shown = open || made || p.name.includes('__')
   const detail = p.args[TOOLS[p.name]?.[1] ?? '']
   const body = bodyOf(p)
+  const clip = p.name === 'generate_video'
+  const kind = clip ? 'video' : 'image'
+  const size = {
+    width: Number(p.args.width) || (clip ? 832 : 1024),
+    height: Number(p.args.height) || (clip ? 480 : 1024),
+  }
+  // Only what was finished before the user's eyes is revealed, not every picture of an older chat.
+  const watched = useRef(false)
+  if (p.state === 'running') watched.current = true
   return (
     <section className={`tool ${p.state} ${p.depth ? 'nested' : ''}`} role="group" aria-label={nameOf(p.name)}>
       <button type="button" className="tool-head" aria-expanded={open || asking} onClick={() => setOpen(!open)}>
-        <i className={`dot ${p.state === 'running' ? 'live' : ''}`} />
+        <look.Sign state={p.state} />
         <b>{nameOf(p.name)}</b>
         <span className="truncate">{detail === undefined || asking ? '' : visible(String(detail))}</span>
         <span className="tool-state">{p.progress ?? (p.state === 'done' && p.ms ? time(p.ms) : STATES[p.state])}</span>
       </button>
       {asking && <Question part={p} runId={runId} />}
-      {p.state === 'running' && p.share !== undefined && (
-        <div className="tool-progress" data-mode={p.name === 'generate_video' ? 'video' : 'image'}>
-          <progress max={1} value={p.share} aria-label="How much is done" />
-          <span>{Math.round(p.share * 100)}%</span>
+      {p.state === 'running' && made && (
+        <div className="tool-making" data-mode={kind}>
+          <look.Making size={size} share={p.share} />
+        </div>
+      )}
+      {p.state === 'running' && (made || p.share !== undefined) && (
+        <div className="tool-progress" data-mode={kind}>
+          {p.share !== undefined && (
+            <>
+              <progress max={1} value={p.share} aria-label="How much is done" />
+              <span className="percent">{Math.round(p.share * 100)}%</span>
+            </>
+          )}
           <span>{p.left === undefined ? 'Working out how long it takes' : `${about(p.left)} left`}</span>
           {p.rough && (
             <p className="note">
@@ -167,10 +206,18 @@ function Step({ part: p, runId, open: openAtFirst, onAnimate }: StepProps) {
           <p className="error">{p.result}</p>
         </div>
       )}
+      {open && <UndoStep id={p.id} live={!!runId} />}
       {shown && !!p.media?.length && (
-        <div className="tool-body">
+        <div className="tool-body" data-mode={kind}>
           {p.media.map(f => (
-            <Media key={f} file={f} prompt={p.args.prompt ?? p.args.text} onAnimate={made ? onAnimate : undefined} />
+            <Media
+              key={f}
+              file={f}
+              prompt={p.args.prompt ?? p.args.text}
+              size={made ? size : undefined}
+              fresh={made && watched.current}
+              onAnimate={made ? onAnimate : undefined}
+            />
           ))}
         </div>
       )}
@@ -179,7 +226,8 @@ function Step({ part: p, runId, open: openAtFirst, onAnimate }: StepProps) {
 }
 
 /** Asks the user to allow a step, or to do something only they may do. */
-function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
+export function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
+  const look = useLook()
   const [error, setError] = useState('')
   const [ready, setReady] = useState(false)
   // A new question can appear exactly where the last one was, so its buttons wait a moment before they work.
@@ -199,9 +247,14 @@ function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
 
   if (p.needs === 'handover') {
     return (
-      <div className="tool-body">
+      <look.Asking>
         <p>{visible(String(p.args.request ?? 'The agent needs you to do something.'))}</p>
-        <p className="note">Do it yourself in the open window. The agent waits and never sees what you type here.</p>
+        <p className="note">
+          {shell
+            ? 'Do it yourself: in the Browser panel if it is about a web page.'
+            : 'Do it yourself in the open window.'}{' '}
+          The agent waits until you are done. It never sees your passwords.
+        </p>
         <div className="tool-actions">
           <Button look="solid" disabled={!ready} onClick={() => answer('yes')}>
             I'm done, continue
@@ -211,7 +264,7 @@ function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
           </Button>
         </div>
         {error && <p className="error">{error}</p>}
-      </div>
+      </look.Asking>
     )
   }
 
@@ -224,7 +277,7 @@ function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
   const texts = [p.name, ...Object.entries(p.args).flat(), ...about.flatMap(a => [a.label, a.value])].map(textOf)
   const onceOnly = p.once || p.name.startsWith('desktop_') || p.name === 'start_hermes'
   return (
-    <div className="tool-body">
+    <look.Asking>
       <Facts strong rows={about.map(a => [a.label, a.value])} />
       {p.preview?.map(f => (
         <img key={f} src={`/media/${f}`} alt="The part of your screen this step would use" />
@@ -250,7 +303,7 @@ function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
         </Button>
       </div>
       {error && <p className="error">{error}</p>}
-    </div>
+    </look.Asking>
   )
 }
 
@@ -272,7 +325,7 @@ function Thinking({ part, live, open: openAtFirst }: { part: Words; live: boolea
 }
 
 /** Notes that matter even when details are hidden. */
-const ALWAYS_SHOWN = /stopped|declined|password|cut off|left out|cloud|usage|memory is short|can't use tools/i
+const ALWAYS_SHOWN = /stopped|declined|password|cut off|left out|cloud|usage|memory is short|can't use tools|undo/i
 
 type ReplyProps = { parts: Part[]; runId?: string; details: boolean; onAnimate: (file: string) => void }
 function Reply({ parts, runId, details, onAnimate }: ReplyProps) {
@@ -335,8 +388,10 @@ type ThreadProps = {
   runId?: string
   details: boolean
   onAnimate: (file: string) => void
+  turns: Turns
 }
-export function Thread({ messages, live, runId, details, onAnimate }: ThreadProps) {
+export function Thread({ messages, live, runId, details, onAnimate, turns }: ThreadProps) {
+  const look = useLook()
   const waiting = live?.find((p): p is ToolPart => p.type === 'tool' && p.state === 'waiting')
   const lead = waiting?.needs === 'handover' ? 'Your turn' : 'Waiting for your answer'
   return (
@@ -345,28 +400,27 @@ export function Thread({ messages, live, runId, details, onAnimate }: ThreadProp
         {waiting && `${lead}: ${nameOf(waiting.name)}`}
       </p>
       {messages.map((m, i) => {
-        if (m.role === 'user') {
-          return (
-            <div key={m.id} className="asked">
-              {m.parts.map((p, k) =>
-                p.type === 'image' ? (
-                  <img key={k} src={`/media/${p.file}`} alt="Attached" />
-                ) : (
-                  p.type === 'text' && <p key={k}>{p.text}</p>
-                ),
-              )}
-            </div>
-          )
-        }
+        const place = turns.versions(m.id)[0] ?? m.id // the same for every version, so the focus stays on its arrows
+        if (m.role === 'user')
+          return <Asked key={place} message={m} turns={turns} sent={!!live && i >= messages.length - 2} />
         const now = live && i === messages.length - 1 ? live : null
         return (
-          <article key={m.id} className="answered">
+          <article key={place} className={`answered turn ${now ? 'live' : ''}`} data-message={m.id}>
             <Reply parts={now ?? m.parts} runId={now ? runId : undefined} details={details} onAnimate={onAnimate} />
+            {!now && <UndoReply id={m.id} />}
             {now && !waiting && (
               <p className="working" role="status">
-                <i className="dot live" />
+                <look.Working />
                 Working
               </p>
+            )}
+            {!now && (
+              <AnswerTools
+                asked={messages[i - 1]?.role === 'user' ? messages[i - 1] : undefined}
+                answer={m}
+                turns={turns}
+                later={i < messages.length - 1}
+              />
             )}
           </article>
         )

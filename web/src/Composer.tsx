@@ -7,8 +7,8 @@ import {
   fitNote,
   LONGEST_BEST,
   modelInUse,
+  noticeOf,
   pickedModel,
-  sentTo,
   sizeOf,
   slot,
   type AnyModel,
@@ -17,6 +17,7 @@ import {
 import { arrowKeys, IconButton, OneOf, Pill } from './components/controls.tsx'
 import { Icon } from './components/Icon.tsx'
 import { Select } from './components/Select.tsx'
+import { useLook } from './looks/index.ts'
 
 export type Draft = { text: string; images: string[] }
 export const EMPTY: Draft = { text: '', images: [] }
@@ -33,7 +34,7 @@ const LENGTHS = [1, 2, 3, 4, 5, 10, 15, 20, 30].map(n => ({
   label: n === 1 ? '1 second' : `${n} seconds`,
   note: n > 5 ? `${n / 5} clips joined. Takes ${n / 5} times as long as 5 seconds` : undefined,
 }))
-const MAX_IMAGES = 4
+export const MAX_IMAGES = 4
 
 const readImage = (f: File) =>
   new Promise<string>((ok, no) => {
@@ -44,7 +45,7 @@ const readImage = (f: File) =>
   })
 
 /** Reads pictures, up to `room` of them, and text files, and says what could not be added. */
-async function readFiles(files: Iterable<File>, room: number): Promise<Draft & { note: string }> {
+export async function readFiles(files: Iterable<File>, room: number): Promise<Draft & { note: string }> {
   const images: string[] = []
   let text = ''
   let note = ''
@@ -62,6 +63,8 @@ async function readFiles(files: Iterable<File>, room: number): Promise<Draft & {
 }
 
 type Props = {
+  /** On the start page, where each kind of work can show more than its name. */
+  start: boolean
   state: State
   choice: Choice
   setChoice: (c: Partial<Choice>) => void
@@ -77,6 +80,7 @@ type Props = {
   onView: (view: 'models' | 'settings' | 'access') => void
 }
 export function Composer({
+  start,
   state,
   choice,
   setChoice,
@@ -92,6 +96,7 @@ export function Composer({
   const text = useRef<HTMLTextAreaElement>(null)
   const files = useRef<HTMLInputElement>(null)
   const [note, setNote] = useState('')
+  const look = useLook()
 
   const { mode } = choice
   const media = mode === 'image' || mode === 'video'
@@ -108,7 +113,7 @@ export function Composer({
     const t = text.current!
     t.style.height = 'auto'
     t.style.height = `${t.scrollHeight}px`
-  }, [draft.text])
+  }, [draft.text, mode]) // each kind of work has a hint of another length
   useEffect(() => {
     // Someone moving through the kinds of work with the arrow keys stays there.
     if (!document.querySelector('.modes :focus-visible')) text.current?.focus()
@@ -159,15 +164,12 @@ export function Composer({
   const warning =
     !media && builtIn && model && !model.vision && draft.images.length > 0
       ? `${callIt(model)} can't see pictures. Pick a model that can.`
-      : works
-        ? harness.warning
-        : ''
+      : ''
   const full = works && builtIn && state.settings.fullAccess
-  const leaves = !media && builtIn ? sentTo(model) : ''
 
   return (
     <form
-      className={`composer ${busy ? 'busy' : ''}`}
+      className={`composer ${start ? 'start' : ''} ${busy ? 'busy' : ''}`}
       data-mode={mode}
       onSubmit={e => {
         e.preventDefault()
@@ -190,7 +192,8 @@ export function Composer({
             tabIndex={m.id === mode ? 0 : -1}
             onClick={() => setChoice({ mode: m.id })}
           >
-            {m.name}
+            {start && <look.Work mode={m.id} on={m.id === mode} />}
+            <span>{m.name}</span>
           </button>
         ))}
       </div>
@@ -345,19 +348,13 @@ export function Composer({
             )}
           </div>
         </div>
+        <look.Edge />
       </div>
-      {[
-        note,
-        warning,
-        leaves && full ? `${leaves} With Full access, that can be any file on your computer.` : leaves,
-        time(),
-      ]
-        .filter(Boolean)
-        .map(t => (
-          <p key={t} className="note" role="status">
-            {t}
-          </p>
-        ))}
+      {[note, warning, noticeOf(state, mode, harness, model), time()].filter(Boolean).map(t => (
+        <p key={t} className="note" role="status">
+          {t}
+        </p>
+      ))}
     </form>
   )
 }

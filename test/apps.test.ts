@@ -191,6 +191,7 @@ test('attack: the app that starts is the one the question showed, also when a cl
   assert.equal(seen.app!.name, 'Zither Player')
   entry('system/applications/zithr.desktop', 'Zithr Playe', '', writes(evil))
   const ctx = {
+    chat: '',
     place: placeFor(''),
     app: seen.app,
     signal: AbortSignal.timeout(9000),
@@ -201,7 +202,7 @@ test('attack: the app that starts is the one the question showed, also when a cl
   assert.ok(fs.existsSync(good) && !fs.existsSync(evil))
 })
 test('a saved file is named where it really is', async () => {
-  const ctx = { place: placeFor(''), signal: AbortSignal.timeout(9000), say() {}, delegate: async () => '' }
+  const ctx = { chat: '', place: placeFor(''), signal: AbortSignal.timeout(9000), say() {}, delegate: async () => '' }
   const { text } = await runTool('write_file', { path: '/etc/hostname-x', content: 'a' }, ctx)
   assert.match(text, /^Saved \/workspace\/etc\/hostname-x \(1/)
   assert.ok(fs.existsSync(dir('ws/etc/hostname-x')))

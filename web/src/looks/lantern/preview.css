@@ -1,0 +1,48 @@
+.lantern-preview {
+  .wall {
+    fill: light-dark(#dde4ea, #171a1c);
+  }
+  .glow {
+    stop-color: light-dark(#cfe0fb, #2b4263);
+  }
+  .slats {
+    stroke: light-dark(#fff, #6f9fdf);
+    stroke-width: 4.2px;
+  }
+  .side {
+    fill: light-dark(#eff3f5, #202426);
+  }
+  .title {
+    stroke: light-dark(#192226, #edf1f1);
+  }
+  .lines {
+    stroke: light-dark(#97a3aa, #5f696d);
+  }
+  .on {
+    fill: light-dark(#2857b4, #a3bff5);
+  }
+  .box {
+    fill: light-dark(#ffffffd9, #343b40c4);
+    stroke: light-dark(#fff, #ffffff52);
+  }
+  .light {
+    animation: lantern-by 9s ease-in-out;
+  }
+}
+@keyframes lantern-by {
+  0% {
+    opacity: 0;
+    transform: translateX(26px);
+  }
+  18% {
+    opacity: 1;
+    transform: none;
+  }
+  50% {
+    opacity: 0.55;
+  }
+  75% {
+    opacity: 1;
+    transform: translateX(-5px);
+  }
+}

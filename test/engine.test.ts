@@ -141,7 +141,8 @@ test('typing loads the model once, never beside other work, and it leaves again 
   fs.writeFileSync(mode, 'busy')
   saveSettings({ idleMinutes: 0.02 })
   const starts = () => fs.readFileSync(calls, 'utf8').trim().split('\n').length
-  assert.equal(warmUp('m/Tiny.gguf'), true)
+  // What the test before this one unloads can still be on its way out.
+  assert.ok(await later(() => warmUp('m/Tiny.gguf'), 3000))
   assert.equal(warmUp('m/Tiny.gguf'), false, 'once is enough')
   const said: string[] = []
   assert.equal((await ask(said)).text, 'hi')

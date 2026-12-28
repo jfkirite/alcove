@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="680" viewBox="0 0 420 680">
+  <!-- Light through the blinds of an arched window: sharp above, softer below, with the two cords of the blinds -->
+  <clipPath id="arch"><path d="M20 670V212a190 190 0 0 1 380 0v458z"/></clipPath>
+  <mask id="cords"><path fill="#fff" d="M0 0h420v680H0z"/><path stroke="#000" stroke-opacity=".75" stroke-width="4" d="M122 0v680M298 0v680"/></mask>
+  <filter id="near" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="2.2"/></filter>
+  <filter id="mid" x="-5%" y="-9%" width="110%" height="118%"><feGaussianBlur stdDeviation="3.4"/></filter>
+  <filter id="far" x="-5%" y="-9%" width="110%" height="118%"><feGaussianBlur stdDeviation="5"/></filter>
+  <g filter="url(#near)"><g clip-path="url(#arch)"><path mask="url(#cords)" d="M0 22h420v21H0zM0 58h420v21H0zM0 94h420v21H0zM0 130h420v21H0zM0 166h420v21H0zM0 202h420v21H0zM0 238h420v21H0z"/></g></g>
+  <g filter="url(#mid)" opacity=".94"><g clip-path="url(#arch)"><path mask="url(#cords)" d="M0 274h420v21H0zM0 310h420v21H0zM0 346h420v21H0zM0 382h420v21H0zM0 418h420v21H0zM0 454h420v21H0z"/></g></g>
+  <g filter="url(#far)" opacity=".86"><g clip-path="url(#arch)"><path mask="url(#cords)" d="M0 490h420v21H0zM0 526h420v21H0zM0 562h420v21H0zM0 598h420v21H0zM0 634h420v21H0z"/></g></g>
+</svg>

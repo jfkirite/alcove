@@ -95,6 +95,8 @@ const secretsOf = (c: Connection) => [
   c.clientSecret ?? '',
   ...tokensOf(c.id),
 ]
+/** For taking them out of other texts. */
+export const secretsInUse = () => list.flatMap(secretsOf)
 const find = (id: string) => {
   const c = list.find(c => c.id === id)
   if (!c) throw new Error('That connection no longer exists.')
