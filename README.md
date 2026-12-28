@@ -1,140 +1,157 @@
 # Alcove
 
-Your own AI app for Linux. Chat, code, images, video and agents, all running on your computer, in one window.
+**Your own AI helper that lives on your computer.** Chat with it, make pictures and videos, or let it build things for you. It is free, and you don't need an account.
 
-![The start page: one prompt box for chat, code, images, video and agents](docs/start.png)
+![The Alcove window. Choose Chat, Code, Image, Video or Agent, type what you want, and press the arrow](docs/start.png)
 
-No account and no subscription. Your chats stay on your computer unless you connect something that sends them elsewhere.
+### [⬇ Download Alcove for Linux](https://github.com/jfkirite/alcove/releases/latest/download/Alcove-Setup-x86_64.AppImage)
 
-## Install
+Chat works on most computers. Pictures and videos need a good graphics card. Alcove checks your computer and tells you what it can do before it downloads anything big.
 
-**[Download Alcove Setup](https://github.com/jfkirite/alcove/releases/latest/download/Alcove-Setup-x86_64.AppImage)**, one file for almost every Linux.
+This is an early version, so you may find mistakes in it.
 
-1. Open the downloaded file. If your system asks, or nothing happens, right-click it, choose **Properties** and allow it to **run as a program**. Then open it again.
-2. Follow the steps: where everything goes, and what you want to do with it. Setup looks at your system and hardware, offers what fits, downloads it, and tries it out for real. If a system program is missing, one button installs it through your system's own password window.
-3. At the end it adds itself to your app menu and desktop. You can then delete the downloaded file.
+## What can I do with it?
 
-![Setup asks what you want: chat, coding, images, video, or all of it](docs/setup.png)
+### 💬 Chat
 
-Anything you leave out can be added later, on the Setup page inside the app.
+Click **Chat** and ask anything. Get ideas, explanations, or help with writing. You can also add a picture and ask what is in it.
 
-<details>
-<summary>Packages for your own system instead</summary>
+![A chat with Alcove](docs/chat.png)
 
-They show the same steps on first start. Get them from the [latest release](https://github.com/jfkirite/alcove/releases/latest). On most systems a double click opens them in the software center.
+### 🎨 Image
 
-| System | File | Or in a terminal |
-|---|---|---|
-| Debian, Ubuntu, Mint, Pop!_OS | `.deb` | `sudo apt install ./Alcove-*-x86_64.deb` |
-| Fedora | `.rpm` | `sudo dnf install ./Alcove-*-x86_64.rpm` |
-| openSUSE | `.rpm` | `sudo zypper install --allow-unsigned-rpm ./Alcove-*-x86_64.rpm` |
-| Arch, CachyOS, Manjaro, EndeavourOS | `.pkg.tar.xz` | `sudo pacman -U Alcove-*-x86_64.pkg.tar.xz` |
-| Anything else | `.tar.gz` | Unpack it and run `alcove` |
+Click **Image** and describe what you want to see. A few words are enough.
 
-</details>
+![Alcove after making a picture from one short sentence](docs/image.jpg)
 
-To check a download, put `SHA256SUMS` beside it and run `sha256sum -c --ignore-missing SHA256SUMS`.
+Alcove made all of these, each from one short sentence:
 
-**You need** 64-bit Linux with glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39 and later), an Intel or AMD processor with AVX2, and 8 GB of memory. A graphics card is optional but makes a large difference. Alpine and ARM computers are not supported.
-
-| Your graphics | Chat, coding, agents | Pictures and videos |
-|---|---|---|
-| NVIDIA | Yes | Yes, with 4 GB on the card for pictures. Videos need 6 GB, and 24 GB of memory in the computer. |
-| AMD | Yes, **not tested yet** | Radeon RX 6000 and newer, with the same sizes, **not tested yet** |
-| Intel | Yes, **not tested yet** | Not yet |
-| None | Yes, slowly, with a small model | No |
-
-Setup looks at your computer, picks the right version by itself, and greys out what it can't run. Models are between 1 and 28 GB.
-
-## What it does
-
-- **Chat, Code, Image, Video, Agent.** One prompt box. Each kind of work has its colour, and the arch in the corner fills as your graphics memory fills.
-- **Projects.** Open a folder, and that project's chats, files and commands stay inside it.
-- **Flows.** Several agents in a row, each building on the last.
-- **Pictures up to 1920 x 1080.** With Photo look, a few words are enough: your chat model describes the scene in detail first, which is what makes the picture look real.
-- **Videos up to 30 seconds.** Words become a picture first, which is then animated. You can also start from your own. Longer videos are joined from clips that carry on each other's movement, and Best quality makes short ones in 1920 x 1080.
-- **Room for the rest of your computer.** While a video is made, about half of your memory stays free.
-- **Download.** Save any picture or video you made to your Downloads folder with one press.
-- **Vision.** Attach a picture, or let an agent look at its browser.
-- **PC navigation.** An agent can see and use your screen, if you turn it on. Works through the desktop's own remote-control permission on KDE Plasma and GNOME.
-- **Connections.** Use MCP tools from other programs, and let programs such as Claude Code use your local models.
-- **Other agents.** Hermes Agent runs in the sandbox on your local model. Claude Code can take over a chat too, which sends that chat to Anthropic.
-- **Details.** See every step, its input and result, the model's reasoning, timing and speed.
-- **The right model for the work.** Chat uses your lightest model and thinks briefly, so it answers fast. It starts loading at your first letter. Code, agents, images and video use the strongest one your computer can run. You can always choose yourself.
-- **By the clock.** Close the window and the app keeps working behind an icon in the taskbar. Right-click it to quit, which unloads the model and frees its graphics memory and RAM. It can also start when you log in.
-- **Easy on your graphics card.** An unused model is unloaded after 5 minutes. A setting leaves about half of the card free for games, at the cost of slower replies.
-
-![An old man mending a fishing net on a beach, made with Alcove from one short sentence](docs/picture.jpg)
-
-*Made with Alcove from "An old fisherman mending a net on the beach in the morning, palm trees behind him".*
-
-![A coding chat, with the finished page open beside it](docs/project.png)
-
-As a guide, with a 6 GB NVIDIA card: Qwen3.5 4B writes about 47 tokens a second, Swift Qwen4 35B about 20, a 768x768 picture takes about 20 to 30 seconds, one in 1920x1080 a bit over a minute, and five seconds of video about three minutes. Three seconds in Best quality take about 24 minutes. Videos are silent.
-
-## Uncensored models and safety
-
-Setup suggests uncensored models. They rarely refuse, and they are easier to trick with text hidden in web pages. So the limits are enforced by the app and not left to the model:
-
-- Agents can use the public internet, but not your computer's own services or your home network.
-- Commands run in a [Bubblewrap](https://github.com/containers/bubblewrap) sandbox that holds only the workspace or the open project. If the sandbox can't start, agents get no commands at all.
-- Risky steps wait for you and show what they will really do.
-- Agents never type passwords. When something needs a sign-in, they stop and you do it.
-
-PC navigation is the exception: it reaches anything open on your screen, including accounts you are signed in to. It is off by default. This is an early version and has not been audited, so don't point it at anything you can't afford to lose. You are responsible for what you make with it.
-
-To report a security problem privately, use the Security tab of this repository.
-
-## Where things are kept
-
-Everything is in `~/.local/share/alcove`. Setup may also have made these, depending on what you picked:
-
-- a folder named `Alcove` on another drive, with the models and engines. Settings keep its place, so look it up before you delete the rest.
-- `~/.local/share/applications/alcove.desktop` and `~/.local/share/icons/hicolor/512x512/apps/alcove.png`, the menu entry and its icon
-- `alcove.desktop` on your desktop
-- `~/.config/autostart/alcove.desktop`, if it starts when you log in
-
-Delete those to remove every trace, including downloaded models.
-
-## Build it yourself
-
-You need Node 24.
-
-```bash
-npm ci --ignore-scripts
-npm run build
-./start
-```
-
-Run this way, Alcove keeps its chats, settings and models inside this folder. Git ignores them, so they are never uploaded.
-
-| Command | What it does |
+| | |
 |---|---|
-| `npm test` | Runs all checks. They need Bubblewrap, Chrome or Chromium, and an internet connection. One opens every screen and measures it for anything cut off, crooked or hard to read. |
-| `npm run typecheck` | Checks the types. |
-| `npm run format` | Formats the code. |
-| `npm run package` | Makes the `.AppImage`, `.deb`, `.pkg.tar.xz` and `.tar.gz`. `packaging/alcove.spec` makes the `.rpm`. |
+| ![A sleepy orange cat on a stack of books by a rainy window](docs/made-cat.jpg) | ![A small red boat on a mountain lake at sunrise](docs/made-lake.jpg) |
+| "A sleepy orange cat on a stack of books by a rainy window" | "A small empty red rowing boat on a calm mountain lake at sunrise" |
+| ![A steaming bowl of ramen on a wooden table](docs/made-ramen.jpg) | ![An old fisherman mending a net on the beach](docs/made-fisherman.jpg) |
+| "A steaming bowl of ramen on a wooden table in the evening" | "An old fisherman mending a net on the beach in the morning, palm trees behind him" |
 
-| Folder | What is in it |
+### 🎬 Video
+
+Click **Video** and describe a short scene. You can also add a picture, and Alcove makes it move. Videos have no sound.
+
+![A cup of tea by a rainy window, made with Alcove](docs/video.webp)
+
+### 🛠 Code
+
+Click **Code** and say what you need, such as a small web page. You can try it right beside the chat. You don't have to write any code yourself.
+
+![Alcove made a tip calculator. The finished page is open beside the chat](docs/code.png)
+
+### 🤝 Agent
+
+Click **Agent** for a bigger job with many steps, such as "Compare three note apps and save a summary". An agent is an AI that doesn't only answer, but also does things. Before it changes anything in a folder you opened, it asks you first.
+
+![Alcove asks before it does something. You can allow it or say no](docs/ask.png)
+
+## How do I install it?
+
+**1. Download it.** Click here: **[Download Alcove](https://github.com/jfkirite/alcove/releases/latest/download/Alcove-Setup-x86_64.AppImage)**. The file is called `Alcove-Setup-x86_64.AppImage` and is about 170 MB.
+
+**2. Allow it to open.** Linux does not open downloaded programs until you say it's OK.
+   - Open your **Downloads** folder and right-click the file.
+   - Choose **Properties**.
+   - Look for **Permissions**, and turn on **Allow executing file as program**. The words can be a little different on your computer, for example **Executable as Program**.
+   - Close that window.
+
+**3. Double-click the file.** Alcove opens and asks what you want to use it for.
+
+![The setup asks what you want: chat, coding, images, video, or all of it](docs/setup.png)
+
+**4. Wait for the download.** This part is big. You can keep using your computer.
+
+| What you choose | Size of the download |
 |---|---|
-| `server/` | The local service: agents, models, tools, the sandbox and setup |
-| `web/` | The interface |
-| `desktop-app/` | The window and the icon by the clock |
-| `workflows/` | ComfyUI recipes for images and video |
-| `packaging/` | What turns the code into downloads |
-| `assets/` | The app icons |
-| `docs/` | Pictures for this page |
-| `test/` | The checks |
+| Chat | About 4 GB |
+| Chat and pictures | About 20 GB |
+| Everything | Up to about 70 GB |
+
+**5. Done!** Alcove is now in your app menu. You can delete the file you downloaded. To add more later, open Alcove and click **Setup**.
+
+## Will it work on my computer?
+
+**Not sure what you have? Just open Alcove.** It looks at your computer for you and shows what you can use.
+
+You need **Linux** and at least **8 GB of RAM** (the working memory of your computer). Alcove does not work on Windows or Mac.
+
+The rest depends on your graphics card, the part of your computer that draws games and videos:
+
+| Your graphics card | Chat, code and agents | Pictures | Videos |
+|---|---|---|---|
+| **NVIDIA** | ✅ Yes | ✅ Yes, with 4 GB or more on the card | ✅ Yes, with 6 GB or more on the card and 24 GB of RAM |
+| **AMD Radeon** | 🟡 Should work | 🟡 Should work on an RX 6000 or newer | 🟡 Should work on an RX 6000 or newer |
+| **Anything else**, as in most simple laptops | 🟡 Should work, but slower | ❌ No | ❌ No |
+
+✅ We tested it. 🟡 Nobody has tested it yet, so [please tell us how it went](https://github.com/jfkirite/alcove/issues).
+
+## Questions people ask
+
+**Is it really free?**
+Yes. There is nothing to pay.
+
+**Is it like ChatGPT?**
+You use it in the same way. The difference is that it runs on your own computer, so it is smaller and makes more mistakes. Check important answers somewhere else.
+
+**Is it private?**
+Your chats, pictures and videos stay on your computer. Two things can go out, and only if you use them: your search words when Alcove searches the web, and your chat when you connect Alcove to another company's AI.
+
+**Do I need the internet?**
+Yes, to install it and when it searches the web. The rest works without it.
+
+**How long does it take?**
+Here are the times from a gaming PC with a small graphics card. Other computers can be faster or slower.
+
+| | Time |
+|---|---|
+| A chat answer | Starts after a few seconds |
+| A picture | About 1 minute |
+| A 5 second video | About 3 minutes |
+| A 10 second video | About 6 minutes |
+
+Alcove shows how much time is left.
+
+**Will it slow down my computer?**
+While it makes a picture or a video, about half of your RAM stays free for other things. If you play games, open **Settings**, find **Graphics memory** and choose **Leave room for games**.
+
+**Can I write in my own language?**
+You can chat in many languages. The buttons are in English.
+
+**Is it OK for children?**
+No, it is for adults. The AI in Alcove is "uncensored". That means it almost never refuses a question, and some answers can be unpleasant or wrong. You are responsible for what you make with it.
+
+**Can it break something on my computer?**
+Alcove limits what the AI can do. It only works in the folders you open for it, it asks before it changes them, and it never types your passwords. If you turn on **PC navigation**, it can use your mouse, your keyboard and everything on your screen. This is off at first. Make a copy of important files before you let any AI work on them.
+
+**How do I close it?**
+When you close the window, Alcove stays ready as a small icon near the clock. To close it completely, right-click that icon and choose **Quit Alcove**.
+
+**How do I get a newer version?**
+Download it from this page again and open it in the same way. If Alcove is still open, it asks you to close it first. Your chats and pictures stay.
+
+**How do I remove it?**
+1. Right-click the icon near the clock and choose **Quit Alcove**.
+2. Open your **Home** folder and press **Ctrl + H** to show hidden folders.
+3. Open **.local**, then **share**, and delete the folder **alcove**. This also deletes your chats and pictures.
+4. Delete the Alcove icon on your desktop.
+
+If you chose another place for the big files, delete the **Alcove** folder there too. The [details page](docs/details.md#where-things-are-kept-and-how-to-remove-them) lists everything.
+
+**Something doesn't work. What now?**
+[Tell us here](https://github.com/jfkirite/alcove/issues). Say what you did and what happened. You need a free GitHub account for this. Everyone can read it, so don't show anything private in your photos.
+
+## Want to know more?
+
+The [details page](docs/details.md) is for people who know more about computers. It has other downloads, exact requirements, how the safety works, how to connect other programs, and how to build Alcove yourself.
 
 ## Who made it
 
-- **Idea, direction and testing:** [jfkirite](https://github.com/jfkirite), who described in plain words what the app should be, tried it, and asked for every improvement.
-- **Code, design and tests:** Claude Opus 5.6 by [Anthropic](https://www.anthropic.com), working from those prompts in [Claude Code](https://claude.com/claude-code), on Extra effort with ultracode.
+Alcove was made by [jfkirite](https://github.com/jfkirite), who had the idea, tested it and asked for every improvement, together with **Claude Opus 5.6**, an AI by [Anthropic](https://www.anthropic.com), which wrote the code in [Claude Code](https://claude.com/claude-code) (Extra effort with ultracode).
 
-This is a personal project. Anthropic did not commission, review or endorse it.
-
-## Thanks
-
-Built on [llama.cpp](https://github.com/ggml-org/llama.cpp), [ComfyUI](https://github.com/Comfy-Org/ComfyUI), [Electron](https://www.electronjs.org), [Node.js](https://nodejs.org), [Playwright](https://playwright.dev), [uv](https://github.com/astral-sh/uv) and [Hermes Agent](https://github.com/NousResearch/hermes-agent). Setup downloads the engine, ComfyUI, Hermes Agent and the models from their own publishers, under their own licenses. Alcove is not connected to any of them, or to Anthropic or Google.
-
-[MIT license](LICENSE)
+It is a personal project and not an official Anthropic product. [Thanks to these projects](docs/details.md#thanks), which Alcove is built on. Anyone may use and change it under the [MIT license](LICENSE).
