@@ -1,0 +1,532 @@
+/* Start screen ------------------------------------------------------------ */
+.home {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+}
+.home-inner {
+  width: min(var(--column) + 48px, 100%);
+  margin: 0 auto;
+  padding: max(16px, 15vh) 24px 32px;
+}
+.home h1 {
+  font: 500 clamp(32px, 5vw, 52px)/1.12 var(--font-read);
+  letter-spacing: -0.022em;
+  overflow-wrap: anywhere;
+}
+.lead {
+  margin: 10px 0 28px;
+  color: var(--soft);
+  font-size: 18px;
+}
+.lead b {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ideas {
+  display: grid;
+  gap: 2px;
+  margin-top: 16px;
+}
+.ideas button {
+  width: 100%;
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  color: var(--soft);
+}
+.ideas button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* Prompt box -------------------------------------------------------------- */
+.composer {
+  position: relative;
+  width: 100%;
+  max-width: var(--column);
+  margin: 0 auto;
+}
+.modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.modes button {
+  height: 34px;
+  padding: 0 15px;
+  border-radius: var(--round);
+  color: var(--soft);
+  font-weight: 500;
+}
+.modes button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.modes button[aria-checked='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.prompt {
+  position: relative;
+  padding: 14px;
+  border: 1.5px solid var(--accent);
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.composer.busy .prompt::before {
+  position: absolute;
+  z-index: -1;
+  inset: -6px;
+  border-radius: 30px;
+  background: var(--accent);
+  filter: blur(12px);
+  opacity: 0.18;
+  animation: glow 1.6s ease-in-out infinite alternate;
+  content: '';
+}
+.composer.busy {
+  isolation: isolate;
+}
+@keyframes glow {
+  to {
+    opacity: 0.5;
+  }
+}
+.prompt textarea {
+  display: block;
+  width: 100%;
+  max-height: 260px;
+  margin-bottom: 12px;
+  padding: 2px 8px;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: 16px;
+  resize: none;
+}
+.prompt-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+/* Only Send is at the end here, so it stays beside the last row of choices. */
+.prompt-bar.short {
+  flex-wrap: nowrap;
+  align-items: flex-end;
+}
+.prompt-tools,
+.prompt-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.prompt-tools {
+  flex-wrap: wrap;
+}
+.prompt-end {
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+.prompt-end .select {
+  flex: 0 1 auto;
+  max-width: 210px;
+}
+.send {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.send:disabled {
+  background: var(--hover);
+  color: var(--soft);
+}
+.composer > .note {
+  padding: 8px 14px 0;
+}
+.attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 2px 6px 14px;
+}
+.attached > span {
+  position: relative;
+}
+.attached img {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+.attached button {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+/* Conversation ------------------------------------------------------------ */
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+  mask-image: linear-gradient(transparent, #000 20px, #000 calc(100% - 24px), transparent);
+}
+.dock {
+  flex: none;
+  /* The same margins as the conversation, whose scrollbar takes room on both sides. */
+  padding: 4px calc(24px + var(--scrollbar)) 20px;
+}
+.thread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+  width: min(var(--column) + 48px, 100%);
+  margin: 0 auto;
+  padding: 20px 24px 36px;
+}
+.asked {
+  display: grid;
+  gap: 8px;
+  justify-self: end;
+  max-width: 82%;
+  padding: 11px 17px;
+  border-radius: 18px;
+  background: var(--sunk);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.asked img {
+  max-width: 260px;
+  max-height: 260px;
+  border-radius: 10px;
+}
+.answered {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.step {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font: 600 17px var(--font-read);
+}
+.working {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--soft);
+}
+.expander {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  color: var(--soft);
+  font-weight: 500;
+}
+.expander:hover {
+  color: var(--ink);
+}
+.expander svg {
+  transition: transform 0.15s;
+}
+.expander[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.thinking {
+  display: grid;
+  gap: 8px;
+}
+.thinking > p {
+  padding-left: 14px;
+  border-left: 2px solid var(--line);
+  color: var(--soft);
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* One step of an agent ----------------------------------------------------- */
+.tool {
+  --accent: var(--idle);
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+  background: var(--surface);
+}
+.tool.running {
+  --accent: var(--chat);
+}
+.tool.waiting {
+  --accent: var(--image);
+  border-color: var(--accent);
+}
+.tool.done {
+  --accent: var(--code);
+}
+.tool.failed,
+.tool.declined {
+  --accent: var(--bad);
+}
+.tool.nested {
+  margin-left: 24px;
+}
+.tool-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 14px;
+}
+.tool-head:hover {
+  background: var(--hover);
+}
+.tool-head:focus-visible {
+  border-radius: var(--radius-large);
+  outline-offset: -3px;
+}
+.tool-head b {
+  flex: none;
+}
+.tool-head .truncate {
+  flex: 1;
+  color: var(--soft);
+}
+.tool-state {
+  flex: none;
+  color: var(--accent);
+  font-size: 13px;
+}
+.tool-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 4px 14px 14px;
+}
+.tool-body h4 {
+  color: var(--soft);
+  font: 600 13px var(--font-ui);
+}
+.tool-body pre {
+  max-height: 320px;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--sunk);
+}
+.tool-body > img {
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.tool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+.facts {
+  display: grid;
+  gap: 6px;
+}
+.facts > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+.facts dt {
+  color: var(--soft);
+  font-size: 13px;
+}
+.facts dd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.facts.strong dd {
+  font-weight: 600;
+}
+.media {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.media img,
+.media video {
+  max-width: 100%;
+  max-height: 62vh;
+  border-radius: 12px;
+}
+.media figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Written replies ----------------------------------------------------------- */
+.prose {
+  font: 400 16.5px/1.68 var(--font-read);
+  overflow-wrap: anywhere;
+}
+.prose > * + * {
+  margin-top: 0.8em;
+}
+.prose :is(h1, h2, h3, h4) {
+  margin-top: 1.3em;
+  font-weight: 600;
+  font-size: 1.06em;
+  line-height: 1.3;
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose h1 {
+  font-size: 1.4em;
+}
+.prose h2 {
+  font-size: 1.22em;
+}
+.prose :is(b, strong) {
+  font-weight: 650;
+}
+.prose em {
+  font-style: italic;
+}
+.prose ul {
+  padding-left: 1.4em;
+  list-style: disc;
+}
+.prose ol {
+  padding-left: 1.6em;
+  list-style: decimal;
+}
+.prose li + li {
+  margin-top: 0.3em;
+}
+.prose hr {
+  height: 1px;
+  border: 0;
+  background: var(--line);
+}
+.prose a {
+  color: var(--chat);
+}
+.prose blockquote {
+  margin-inline: 0;
+  padding-left: 1em;
+  border-left: 3px solid var(--line);
+  color: var(--soft);
+}
+.prose table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font: 400 14.5px/1.5 var(--font-ui);
+}
+.prose :is(th, td) {
+  padding: 8px 18px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.prose :not(pre) > code {
+  padding: 0.15em 0.4em;
+  border-radius: 5px;
+  background: var(--sunk);
+  font-size: 0.84em;
+}
+.code-block {
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--sunk);
+}
+.code-block figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 6px 0 16px;
+  color: var(--soft);
+  font: 500 13px var(--font-ui);
+}
+.code-block figcaption button {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+}
+.code-block figcaption button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.code-block pre {
+  padding: 8px 16px 16px;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--soft);
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal {
+  color: var(--agent);
+}
+.hljs-string,
+.hljs-addition {
+  color: var(--code);
+}
+.hljs-number,
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable {
+  color: var(--image);
+}
+.hljs-title,
+.hljs-name,
+.hljs-built_in {
+  color: var(--chat);
+}
+.hljs-deletion {
+  color: var(--bad);
+}
+
+@media (max-width: 600px) {
+  .home-inner,
+  .thread {
+    padding-inline: 8px;
+  }
+  .dock {
+    padding-inline: calc(8px + var(--scrollbar));
+  }
+  .modes button {
+    padding: 0 12px;
+  }
+  .prompt {
+    padding: 12px;
+  }
+  .asked {
+    max-width: 92%;
+  }
+}

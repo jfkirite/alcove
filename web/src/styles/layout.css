@@ -1,0 +1,335 @@
+.app {
+  display: flex;
+  height: 100dvh;
+}
+
+/* Sidebar ---------------------------------------------------------------- */
+.sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 264px;
+  padding: 12px 12px 0;
+  background: var(--sunk);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0 10px 10px;
+}
+.brand b {
+  flex: 1;
+  font: 600 19px var(--font-read);
+}
+.sidebar .button {
+  justify-content: flex-start;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 0 12px;
+}
+.nav {
+  display: grid;
+  gap: 2px;
+}
+.nav button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--control);
+  padding: 0 13px;
+  border-radius: var(--radius);
+  font-weight: 500;
+}
+.nav button:hover {
+  background: var(--hover);
+}
+.nav button[aria-current] {
+  background: var(--surface);
+}
+
+.side-heading {
+  padding: 18px 13px 4px;
+  color: var(--soft);
+  font: 600 13px/1.5 var(--font-ui);
+}
+.side-list {
+  /* The scrollbar uses the sidebar's own margin, so rows never change width. */
+  flex: none;
+  max-height: 30vh;
+  margin-right: calc(-1 * var(--scrollbar) - 2px);
+  padding: 2px 2px 2px 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.side-list.fill {
+  flex: 1;
+  min-height: 48px;
+  max-height: none;
+  padding-bottom: 16px;
+  mask-image: linear-gradient(#000 calc(100% - 16px), transparent);
+}
+.side-list .note {
+  padding: 4px 13px;
+}
+.side-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius);
+}
+.side-item:hover {
+  background: var(--hover);
+}
+.side-item[aria-current] {
+  background: var(--surface);
+}
+.side-list.projects .side-item[aria-current]:not(:hover) {
+  /* Which project you are in is not a page, so it is marked more quietly than the current page. */
+  background: none;
+}
+.side-list.projects .side-item[aria-current] {
+  font-weight: 600;
+}
+.side-item > button:first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: inherit;
+}
+.side-item > button:first-child svg {
+  flex: none;
+  color: var(--soft);
+}
+.side-item[aria-current] > button:first-child svg {
+  color: var(--accent);
+}
+.side-item .needs {
+  flex: none;
+  margin-left: auto;
+  color: var(--bad);
+  font-size: 13px;
+}
+.side-item .icon-button {
+  position: absolute;
+  right: 4px;
+  opacity: 0;
+}
+.side-item:hover .icon-button,
+.side-item .icon-button:focus-visible {
+  opacity: 1;
+}
+.side-item.removable:hover > button:first-child,
+.side-item.removable:focus-within > button:first-child {
+  padding-right: 38px;
+}
+
+.meter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -12px;
+  padding: 12px 12px 12px 20px;
+  border-top: 1px solid var(--line);
+}
+.meter-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.meter-text .note {
+  white-space: nowrap;
+}
+
+/* Main area -------------------------------------------------------------- */
+.main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 60px;
+  padding: 12px;
+}
+.toolbar .space {
+  flex: 1;
+}
+.banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: min(var(--column), calc(100% - 48px));
+  margin: 0 auto 8px;
+  padding: 6px 6px 6px 16px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+}
+.banner p {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+}
+.center-page {
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  padding: 24px;
+}
+.center-page > div {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  max-width: 440px;
+  text-align: center;
+}
+.center-page h1 {
+  font: 500 32px/1.2 var(--font-read);
+}
+.center-page p {
+  color: var(--soft);
+}
+
+/* Files ------------------------------------------------------------------ */
+.files {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: clamp(340px, 38vw, 760px);
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+.files-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  padding: 12px 12px 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.files-head b,
+.files-head .truncate {
+  flex: 1;
+}
+.files-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.files-body iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+.files-body img {
+  max-width: 100%;
+  padding: 16px;
+}
+.files-body > .note,
+.files-body > .error {
+  padding: 18px;
+}
+.files-body > pre {
+  min-width: max-content;
+  padding: 16px 18px;
+  white-space: pre;
+}
+.file-list {
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+}
+.file-list button,
+.folder-list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--control);
+  padding: 6px 12px;
+  border-radius: 9px;
+}
+.file-list button:hover,
+.folder-list button:hover {
+  background: var(--hover);
+}
+.file-list svg,
+.folder-list svg {
+  flex: none;
+  color: var(--soft);
+}
+.file-list .truncate {
+  flex: 1;
+}
+.file-list .note {
+  flex: none;
+}
+
+/* Choosing a folder ------------------------------------------------------- */
+.folder-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.folder-list {
+  height: min(300px, 40vh);
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+}
+.folder-list button:focus-visible,
+.side-list button:focus-visible,
+.file-list button:focus-visible {
+  outline-offset: -2px;
+}
+.folder-list > .note {
+  padding: 8px 12px;
+}
+.folder-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 14px;
+}
+
+/* Narrower windows -------------------------------------------------------- */
+.backdrop {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  width: 100%;
+  background: #0008;
+}
+@media (max-width: 1100px) {
+  .files {
+    position: fixed;
+    z-index: 10;
+    inset: 0 0 0 auto;
+    width: min(560px, 100%);
+    box-shadow: var(--shadow);
+  }
+}
+@media (max-width: 860px) {
+  .sidebar {
+    position: fixed;
+    z-index: 30;
+    inset: 0 auto 0 0;
+    width: min(290px, calc(100vw - 48px));
+  }
+}

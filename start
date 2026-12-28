@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Opens the app from this folder. Options: --hidden starts it by the clock, --no-window runs only the server.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+[ -f dist/index.html ] || npm run build
+export ALCOVE_HOME="$PWD"
+if [ "${1:-}" = "--no-window" ]; then mkdir -p data; exec node server/index.ts; fi
+[ -x node_modules/electron/dist/electron ] || node node_modules/electron/install.js
+exec node_modules/electron/dist/electron . "$@"

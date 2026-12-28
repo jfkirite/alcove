@@ -1,0 +1,301 @@
+// The prompt box and its options.
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { MODES, shortName, type Harness, type Model, type State } from './api.ts'
+import { fitNote, modelInUse, pickedModel, slot, type Choice } from './choice.ts'
+import { arrowKeys, IconButton, OneOf, Pill } from './components/controls.tsx'
+import { Icon } from './components/Icon.tsx'
+import { Select } from './components/Select.tsx'
+
+export type Draft = { text: string; images: string[] }
+export const EMPTY: Draft = { text: '', images: [] }
+
+const SHAPES = [
+  ['square', 'Square'],
+  ['wide', 'Wide'],
+  ['tall', 'Tall'],
+] as const
+const LENGTHS = [1, 2, 3, 4, 5].map(n => ({ value: String(n), label: n === 1 ? '1 second' : `${n} seconds` }))
+const MAX_IMAGES = 4
+
+const readImage = (f: File) =>
+  new Promise<string>((ok, no) => {
+    const r = new FileReader()
+    r.onload = () => ok(String(r.result))
+    r.onerror = () => no(r.error)
+    r.readAsDataURL(f)
+  })
+
+/** Reads pictures, up to `room` of them, and text files, and says what could not be added. */
+async function readFiles(files: Iterable<File>, room: number): Promise<Draft & { note: string }> {
+  const images: string[] = []
+  let text = ''
+  let note = ''
+  for (const f of files) {
+    if (/^image\/(png|jpeg|webp)$/.test(f.type)) {
+      if (images.length < room && f.size < 12e6) images.push(await readImage(f))
+      else note = `Up to ${MAX_IMAGES} pictures of 12 MB each.`
+    } else if (f.size < 200_000 && !/^(image|video|audio)\//.test(f.type)) {
+      const content = await f.text()
+      if (content.includes('\0')) note = `${f.name} is not a text file.`
+      else text += `${text ? '\n\n' : ''}File ${f.name}:\n\`\`\`\n${content}\n\`\`\`\n`
+    } else note = 'Attach PNG, JPEG or WebP pictures, or text files under 200 KB.'
+  }
+  return { text, images, note }
+}
+
+type Props = {
+  state: State
+  choice: Choice
+  setChoice: (c: Partial<Choice>) => void
+  draft: Draft
+  setDraft: Dispatch<SetStateAction<Draft>>
+  busy: boolean
+  /** The size of the graphics card in MB, 0 without one. */
+  totalMb: number
+  onSend: () => void
+  onStop: () => void
+  onView: (view: 'models' | 'settings') => void
+}
+export function Composer({ state, choice, setChoice, draft, setDraft, busy, totalMb, onSend, onStop, onView }: Props) {
+  const text = useRef<HTMLTextAreaElement>(null)
+  const files = useRef<HTMLInputElement>(null)
+  const [note, setNote] = useState('')
+
+  const { mode } = choice
+  const media = mode === 'image' || mode === 'video'
+  const works = mode === 'code' || mode === 'agent'
+  const harness = state.harnesses.find(h => h.id === choice.harness && h.ready) ?? state.harnesses[0]
+  const builtIn = !works || harness.id === 'alcove'
+  const model = modelInUse(state, choice, draft.images.length > 0)
+  const ready = !busy && (draft.text.trim() !== '' || draft.images.length > 0)
+
+  // The box grows with its text, up to the limit set in the styles.
+  useEffect(() => {
+    const t = text.current!
+    t.style.height = 'auto'
+    t.style.height = `${t.scrollHeight}px`
+  }, [draft.text])
+  useEffect(() => {
+    // Someone moving through the kinds of work with the arrow keys stays there.
+    if (!document.querySelector('.modes :focus-visible')) text.current?.focus()
+  }, [mode])
+  useEffect(() => {
+    const nothingFocused = !document.activeElement || document.activeElement === document.body
+    if (!busy && nothingFocused) text.current?.focus()
+  }, [busy])
+
+  const attach = async (list: Iterable<File>) => {
+    const added = await readFiles(list, MAX_IMAGES - draft.images.length)
+    setNote(added.note)
+    // Added to what is there now, which may have changed while the files were read.
+    setDraft(now => ({
+      text: [now.text, added.text].filter(Boolean).join('\n\n'),
+      images: [...now.images, ...added.images].slice(0, MAX_IMAGES),
+    }))
+  }
+  const submit = () => {
+    if (!ready) return
+    setNote('')
+    onSend()
+  }
+  const usePc = () => (state.settings.desktopControl ? setChoice({ desktop: !choice.desktop }) : onView('settings'))
+
+  const warning =
+    !media && builtIn && model && !model.vision && draft.images.length > 0
+      ? `${shortName(model.name)} can't see pictures. Pick a model that can.`
+      : works && harness.cloud
+        ? 'This chat and the workspace files it reads will be sent to Anthropic through your Claude Code account.'
+        : ''
+
+  return (
+    <form
+      className={`composer ${busy ? 'busy' : ''}`}
+      data-mode={mode}
+      onSubmit={e => {
+        e.preventDefault()
+        submit()
+      }}
+      onDragOver={e => e.preventDefault()}
+      onDrop={e => {
+        e.preventDefault()
+        void attach(e.dataTransfer.files)
+      }}
+    >
+      <div className="modes" role="radiogroup" aria-label="What to do" onKeyDown={arrowKeys}>
+        {MODES.map(m => (
+          <button
+            type="button"
+            role="radio"
+            key={m.id}
+            data-mode={m.id}
+            aria-checked={m.id === mode}
+            tabIndex={m.id === mode ? 0 : -1}
+            onClick={() => setChoice({ mode: m.id })}
+          >
+            {m.name}
+          </button>
+        ))}
+      </div>
+
+      <div className="prompt">
+        {draft.images.length > 0 && (
+          <div className="attached">
+            {draft.images.map((src, i) => (
+              <span key={i}>
+                <img src={src.startsWith('data:') ? src : `/media/${src}`} alt={`Attached picture ${i + 1}`} />
+                <button
+                  type="button"
+                  aria-label={`Remove picture ${i + 1}`}
+                  onClick={() => setDraft({ ...draft, images: draft.images.filter((_, k) => k !== i) })}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={text}
+          rows={1}
+          aria-label="Message"
+          placeholder={MODES.find(m => m.id === mode)?.hint}
+          value={draft.text}
+          onChange={e => setDraft({ ...draft, text: e.target.value })}
+          onPaste={e => {
+            if (!e.clipboardData.files.length) return
+            e.preventDefault()
+            void attach(e.clipboardData.files)
+          }}
+          onKeyDown={e => {
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+            e.preventDefault()
+            submit()
+          }}
+        />
+        <div className={`prompt-bar ${media ? 'short' : ''}`}>
+          <div className="prompt-tools">
+            <input
+              ref={files}
+              type="file"
+              multiple
+              hidden
+              onChange={e => {
+                void attach([...(e.target.files ?? [])])
+                e.target.value = ''
+              }}
+            />
+            <IconButton icon="clip" label="Attach pictures or text files" onClick={() => files.current?.click()} />
+            {!media && builtIn && (
+              <Pill
+                on={choice.web}
+                icon="globe"
+                title="Let it search and read the web"
+                onClick={() => setChoice({ web: !choice.web })}
+              >
+                Web
+              </Pill>
+            )}
+            {mode === 'agent' && builtIn && (
+              <Pill
+                on={choice.desktop && state.settings.desktopControl}
+                icon="screen"
+                title={
+                  state.settings.desktopControl
+                    ? 'Let it see and use your screen'
+                    : 'Turn on PC navigation in Settings first'
+                }
+                onClick={usePc}
+              >
+                Use my PC
+              </Pill>
+            )}
+            {media && (
+              <OneOf label="Shape" value={choice.shape} options={SHAPES} onChange={shape => setChoice({ shape })} />
+            )}
+            {mode === 'video' && (
+              <Select
+                look="pill"
+                icon="clock"
+                label="Length"
+                value={String(choice.seconds)}
+                options={LENGTHS}
+                onChange={s => setChoice({ seconds: Number(s) })}
+              />
+            )}
+          </div>
+          <div className="prompt-end">
+            {works && <HarnessSelect list={state.harnesses} now={harness} onChange={h => setChoice({ harness: h })} />}
+            {!media && harness.id !== 'claude-code' && (
+              <ModelSelect
+                list={state.models}
+                now={model}
+                picked={pickedModel(state, choice)?.id ?? ''}
+                chat={mode === 'chat'}
+                totalMb={totalMb}
+                onChange={id => setChoice({ picks: { ...choice.picks, [slot(mode)]: id } })}
+                onMore={() => onView('models')}
+              />
+            )}
+            {busy ? (
+              <button type="button" className="send" aria-label="Stop" title="Stop" onClick={onStop}>
+                <Icon name="stop" />
+              </button>
+            ) : (
+              <button type="submit" className="send" aria-label="Send" title="Send" disabled={!ready}>
+                <Icon name="send" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      {[note, warning].filter(Boolean).map(t => (
+        <p key={t} className="note" role="status">
+          {t}
+        </p>
+      ))}
+    </form>
+  )
+}
+
+function HarnessSelect({ list, now, onChange }: { list: Harness[]; now: Harness; onChange: (id: string) => void }) {
+  const options = list.map(h => ({
+    value: h.id,
+    label: h.name,
+    note: h.missing ?? h.about,
+    tag: h.cloud ? 'cloud' : undefined,
+    disabled: !h.ready,
+  }))
+  return <Select look="plain" label="Which agent does the work" value={now.id} options={options} onChange={onChange} />
+}
+
+type ModelSelectProps = {
+  list: Model[]
+  now?: Model
+  picked: string
+  chat: boolean
+  totalMb: number
+  onChange: (id: string) => void
+  onMore: () => void
+}
+function ModelSelect({ list, now, picked, chat, totalMb, onChange, onMore }: ModelSelectProps) {
+  const about = (m: Model) =>
+    [`${m.sizeGb.toFixed(1)} GB`, m.vision && 'sees pictures', fitNote(m.sizeGb * 1e9, totalMb)]
+      .filter(Boolean)
+      .join(', ')
+  const automatic = {
+    value: '',
+    label: 'Automatic',
+    note: chat ? 'The lightest model, for quick answers' : 'The strongest model this computer can run',
+  }
+  return (
+    <Select
+      look="plain"
+      label="Language model"
+      value={picked}
+      shown={now ? shortName(now.name) : 'No model yet'}
+      options={list.length ? [automatic, ...list.map(m => ({ value: m.id, label: m.name, note: about(m) }))] : []}
+      onChange={onChange}
+      action={{ label: 'Get more models', run: onMore }}
+    />
+  )
+}

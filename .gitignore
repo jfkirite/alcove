@@ -1,0 +1,15 @@
+# Made by the build
+node_modules/
+dist/
+build/
+release/
+__pycache__/
+
+# Yours: chats, settings and downloads, when you run Alcove from this folder with ./start
+data/
+workspace/
+window/
+models/
+engines/
+harness/
+server.log
