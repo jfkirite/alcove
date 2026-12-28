@@ -39,6 +39,9 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse) {
   else if (asked.includes('COMMAND')) {
     const input = JSON.stringify({ command: 'echo made > made.txt', reason: 'Make a file' })
     send({ tool_calls: [{ index: 0, id: 'c', function: { name: 'run_command', arguments: input } }] })
+  } else if (asked.includes('TIDY')) {
+    const input = JSON.stringify({ path: 'Photos/2024', control: 'all of it', element: 'and below', force: true })
+    send({ tool_calls: [{ index: 0, id: 't', function: { name: 'box__delete_folder', arguments: input } }] })
   } else send({ content: 'Hello **there**.\n\n```js\nconst a = 1\n```' })
   res.end('data: [DONE]\n\n')
 }
@@ -228,6 +231,28 @@ test('a command waits for a yes, and a double click can not answer twice', { ski
   await page.getByText('All done.').waitFor()
   assert.equal(answers, 1)
   assert.ok(fs.existsSync(path.join(tmp, 'ws/made.txt')))
+})
+test('the question for a connected program shows everything it was given', { skip }, async () => {
+  const headers = { 'x-alcove': '1' },
+    tool = { name: 'delete_folder', inputSchema: { type: 'object' } }
+  const program = `require('readline').createInterface({ input: process.stdin }).on('line', l => {
+    const q = JSON.parse(l), info = { protocolVersion: q.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'b', version: '1' } }
+    if (q.id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id: q.id, result: q.method === 'initialize' ? info : { tools: [${JSON.stringify(tool)}] } }))
+  })`
+  const command = `node -e "eval(Buffer.from('${Buffer.from(program).toString('base64')}', 'base64').toString())"`
+  const data = { name: 'Box', kind: 'program', command, sandbox: false, enabled: true }
+  await page.request.post(`${BASE}/api/connections`, { headers, data })
+  const connection = async () => (await (await page.request.get(`${BASE}/api/connections`, { headers })).json()).list[0]
+  assert.ok(await until(async () => (await connection()).state === 'connected'))
+  await page.getByLabel('Message').fill('TIDY please')
+  await page.keyboard.press('Enter')
+  const question = page.getByRole('group', { name: /delete/i })
+  await question.getByRole('button', { name: 'Decline' }).waitFor()
+  const text = await question.innerText()
+  for (const shown of ['Box', 'Photos/2024', 'all of it', 'and below', 'true']) assert.ok(text.includes(shown), shown)
+  await page.waitForTimeout(1200) // the buttons wait a moment first
+  await question.getByRole('button', { name: 'Decline' }).click()
+  await page.request.delete(`${BASE}/api/connections/${(await connection()).id}`, { headers, data: {} })
 })
 test('files made by an agent can be opened beside the chat', { skip }, async () => {
   await page.getByRole('button', { name: 'Files', exact: true }).click()

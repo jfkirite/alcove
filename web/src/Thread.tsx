@@ -186,7 +186,9 @@ function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
 
   const about = p.about ?? []
   // What the app worked out itself replaces the model's own words for the same thing.
-  const covered = about.length ? ['reason', 'path', 'control', 'element'] : ['reason']
+  // It knows nothing about the tools of connected programs, so all they are given is shown.
+  const own = about.length > 0 && !p.name.includes('__')
+  const covered = own ? ['reason', 'path', 'control', 'element'] : ['reason']
   const rest = Object.entries(p.args).filter(([k]) => !covered.includes(k))
   const body = bodyOf(p)
   const onceOnly = p.name.startsWith('desktop_') || p.name === 'start_hermes'
