@@ -32,12 +32,17 @@ const doc = {
 }
 /** What the stand-in for the model was sent. It always answers with one word. */
 const asked: string[] = []
+/** What it wants to do before that, one step for each answer. */
+const wants: { name: string; args: object }[] = []
 const model = http.createServer(async (req, res) => {
   let b = ''
   for await (const c of req) b += c
   asked.push(b)
   res.writeHead(200, { 'content-type': 'text/event-stream' })
-  res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: 'fine' } }] })}\n\ndata: [DONE]\n\n`)
+  const w = wants.shift()
+  const call = w && { index: 0, id: crypto.randomUUID(), function: { name: w.name, arguments: JSON.stringify(w.args) } }
+  const delta = call ? { tool_calls: [call] } : { content: 'fine' }
+  res.end(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`)
 })
 before(async () => {
   await new Promise<void>(ok => model.listen(0, '127.0.0.1', ok))
@@ -127,4 +132,74 @@ test('attack: what another agent wrote counts as outside text in the next messag
   for (const name of ['constructor', 'toString', 'Read a page']) assert.equal(await after(named(name)), 'asked', name)
   assert.equal(await after(named('list_files'), words, stats), 'not asked')
   assert.equal(await after(words, { ...stats, outside: true }), 'asked', 'it had read words of a service that has left')
+})
+test('a no is a no: the same step is not asked again, a different one is', async () => {
+  saveSettings({ approval: 'ask' })
+  const run_command = (command: string, reason: string) => ({ name: 'run_command', args: { command, reason } })
+  wants.push(run_command('ls', 'Look'), run_command('ls', 'Really look'), run_command('ls -a', 'Look at all'))
+  const chat = {
+    id: createChat('code', 't').id,
+    title: 't',
+    mode: 'code' as const,
+    created: 0,
+    updated: 0,
+    projectId: '',
+  }
+  const o = { mode: 'code' as const, model: '', switches: { web: false }, harness: 'alcove' as const }
+  const run = send(chat, [{ type: 'text', text: 'go on' }], o)
+  let questions = 0
+  const watch = setInterval(() => {
+    for (const no of run.pending.values()) {
+      questions++
+      no('no')
+    }
+  }, 5)
+  await new Promise<void>(ok => run.subs.add(e => e.t === 'end' && ok()))
+  clearInterval(watch)
+  const steps = run.parts.filter(p => p.type === 'tool')
+  assert.deepEqual(
+    steps.map(p => p.state),
+    ['declined', 'failed', 'declined'],
+  )
+  assert.equal(questions, 2)
+  assert.match(steps[1].result!, /already said no/)
+  assert.ok(asked.at(-1)!.includes('says nothing about whether it would have worked'))
+})
+test('an app that is installed comes first, and a yes or a no needs no more words of the model', async () => {
+  const menu = path.join(home, 'share/applications')
+  fs.mkdirSync(menu, { recursive: true })
+  const entry = `[Desktop Entry]\nType=Application\nName=Zebra Racer\nExec="${process.execPath}" -v\n`
+  fs.writeFileSync(path.join(menu, 'x.desktop'), entry)
+  process.env.XDG_DATA_HOME = path.join(home, 'share')
+  const open = { name: 'open_app', args: { name: 'zebra racr' } }
+  const chat = async (text: string, d: Decision, ...then: typeof wants) => {
+    const c = {
+      id: createChat('chat', 't').id,
+      title: 't',
+      mode: 'chat' as const,
+      created: 0,
+      updated: 0,
+      projectId: '',
+    }
+    const o = { mode: 'chat' as const, model: '', switches: { web: true }, harness: 'alcove' as const }
+    const from = asked.length
+    wants.push(...then)
+    const run = send(c, [{ type: 'text', text }], o)
+    const watch = setInterval(() => run.pending.forEach(f => f(d)), 5)
+    await new Promise<void>(ok => run.subs.add(e => e.t === 'end' && ok()))
+    clearInterval(watch)
+    const said = run.parts.flatMap(p => (p.type === 'text' ? [p.text] : []))
+    return { heard: asked.slice(from).map(a => JSON.parse(a)), said, run }
+  }
+  const tools = (m: { tools?: { function: { name: string } }[] }) => m.tools?.map(t => t.function.name)
+  const no = await chat('please opne zebra racr', 'no', open)
+  assert.deepEqual(no.heard.map(tools), [['open_app']], 'nothing else is offered at first, and nothing is asked after')
+  assert.deepEqual(no.said, ['OK, I left Zebra Racer closed. What would you like instead?'])
+  const yes = await chat('open zebra racer', 'yes', open)
+  assert.deepEqual(yes.said, ['Zebra Racer is starting.'])
+  // Said in another way, the model leads. After a no it may only talk.
+  const other = await chat('I am bored, the racing one maybe', 'no', open, { name: 'web_search', args: { query: 'x' } })
+  assert.ok(tools(other.heard[0])!.includes('web_search'))
+  assert.equal(tools(other.heard[1]), undefined)
+  assert.ok(!other.run.parts.some(p => p.type === 'tool' && p.name === 'web_search' && p.state === 'done'))
 })

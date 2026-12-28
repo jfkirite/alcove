@@ -1,6 +1,7 @@
 // The tools agents can use, and which of them wait for your approval.
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
+import { asAdmin, canAsk, checkAdmin, loosen, remembered, runsFromWeb } from './admin.ts'
 import { settings } from './config.ts'
 import type { Place } from './projects.ts'
 import type { Mode } from './db.ts'
@@ -13,30 +14,36 @@ import {
   browserType,
   type Target,
 } from './browser.ts'
-import { findApp, openApp } from './apps.ts'
+import { findApp, openApp, type App } from './apps.ts'
 import { desktop } from './desktop.ts'
-import { describeWrite, listInside, openInside, readInside, writeInside } from './files.ts'
+import { describeWrite, listInside, locate, openInside, readInside, writeInside } from './files.ts'
 import { aboutCall, callMcp, mcpTools } from './mcp.ts'
 import { generate, LONGEST, mediaFile, saveImage } from './media.ts'
 import type { Tell } from './progress.ts'
 import { decodeEntities, guardedGet, isHere, pageText } from './net.ts'
-import { gitCommit, runCommand } from './sandbox.ts'
+import { gitCommit, runCommand, runOutside, type CommandResult } from './sandbox.ts'
 import { hasBrowser, sandboxState } from './system.ts'
 
+/** With Full access: the one real place a file step may touch, which is what the user was shown. */
+type Spot = { path: string; away: boolean }
 type Ctx = {
   place: Place
   target?: Target
+  app?: App
+  spot?: Spot
   signal: AbortSignal
   say: Tell
   delegate: (task: string, title: string) => Promise<string>
 }
 export type Result = { text: string; media?: string[] }
-type Group = 'apps' | 'web' | 'browser' | 'files' | 'command' | 'media' | 'team' | 'desktop' | 'person'
+type Group = 'apps' | 'web' | 'browser' | 'files' | 'command' | 'system' | 'media' | 'team' | 'desktop' | 'person'
 type Args = Record<string, unknown>
 /** risky: waits for the user. outside: returns content written by strangers. */
 type Def = {
   group: Group
   description: string
+  /** What the model is told instead when Full access is on. */
+  full?: string
   params: Record<string, object>
   required?: string[]
   risky?: boolean
@@ -48,6 +55,8 @@ const str = (description: string) => ({ type: 'string', description }),
   int = (description: string) => ({ type: 'integer', description }),
   bool = (description: string) => ({ type: 'boolean', description })
 const LIMIT = 9000
+/** Where a file really is, because "/etc/x" means a place inside the workspace unless there is Full access. */
+const saved = (a: Args, c: Ctx) => c.spot?.path ?? `/workspace/${describeWrite(c.place.folder, String(a.path)).path}`
 const clip = (s: string, n = LIMIT) => (s.length > n ? `${s.slice(0, n)}\n[cut: ${s.length - n} more characters]` : s)
 const shot = (b: Buffer | string): string =>
   saveImage(`data:image/jpeg;base64,${typeof b === 'string' ? b : b.toString('base64')}`)
@@ -139,6 +148,13 @@ export async function webFetch(url: string, signal: AbortSignal): Promise<string
   return `Address: ${p.url}\nStatus: ${p.status}\n\n${clip(/html/.test(p.type) ? await pageText(raw, p.url) : raw)}`
 }
 
+/** Where a file tool looks: in the folder of the chat, or with Full access at one place anywhere. */
+const at = (a: Args, c: Ctx): [folder: string, path: string] =>
+  c.spot ? ['/', c.spot.path] : [c.place.folder, String(a.path ?? '')]
+const outcome = (r: CommandResult): Result => ({
+  text: `${r.timedOut ? 'Stopped after 2 minutes.' : `Exit code ${r.code}`}\n${r.output.length > LIMIT ? `[start cut]\n${r.output.slice(-LIMIT)}` : r.output}`,
+})
+
 const see = async (): Promise<Result> => {
   const r = await desktop('screenshot')
   const f = shot(String(r.jpeg))
@@ -223,11 +239,13 @@ export const TOOLS: Record<string, Def> = {
   list_files: {
     group: 'files',
     description: 'List files in the workspace.',
+    full: "List the files in any folder of the user's computer.",
     params: { path: str('Folder, default is the top') },
     run: async (a, c) => ({
       text:
-        listInside(c.place.folder, String(a.path ?? ''), 300, 4)
-          .map(f => f.path + (f.folder ? '/' : ` (${f.size} bytes)`))
+        // A whole home folder would bury what is asked for, so elsewhere it is one folder at a time.
+        listInside(...at(a, c), 300, c.spot?.away ? 0 : 4)
+          .map(f => (c.spot ? '/' : '') + f.path + (f.folder ? '/' : f.link ? ' (link)' : ` (${f.size} bytes)`))
           .join('\n') || 'The folder is empty.',
     }),
   },
@@ -235,11 +253,12 @@ export const TOOLS: Record<string, Def> = {
     group: 'files',
     outside: true,
     description: 'Read a text file from the workspace.',
+    full: "Read any text file on the user's computer.",
     params: { path: str('File path'), start_line: int('First line, default 1') },
     required: ['path'],
     run: async (a, c) => ({
       text: clip(
-        readInside(c.place.folder, String(a.path))
+        readInside(...at(a, c))
           .split('\n')
           .slice(Math.max(0, Number(a.start_line ?? 1) - 1))
           .join('\n'),
@@ -249,20 +268,22 @@ export const TOOLS: Record<string, Def> = {
   write_file: {
     group: 'files',
     description: 'Create or replace a file in the workspace.',
+    full: "Create or replace a file anywhere on the user's computer.",
     params: { path: str('File path'), content: str('Whole file content') },
     required: ['path', 'content'],
     run: async (a, c) => {
-      writeInside(c.place.folder, String(a.path), String(a.content))
-      return { text: `Saved ${a.path} (${String(a.content).length} characters).` }
+      writeInside(...at(a, c), String(a.content))
+      return { text: `Saved ${saved(a, c)} (${String(a.content).length} characters).` }
     },
   },
   edit_file: {
     group: 'files',
     description: 'Replace one exact piece of text in a workspace file.',
+    full: "Replace one exact piece of text in any file on the user's computer.",
     params: { path: str('File path'), find: str('Exact text, must appear once'), replace: str('New text') },
     required: ['path', 'find', 'replace'],
     run: async (a, c) => {
-      const t = readInside(c.place.folder, String(a.path)),
+      const t = readInside(...at(a, c)),
         n = t.split(String(a.find)).length - 1
       if (n !== 1)
         throw new Error(
@@ -271,17 +292,17 @@ export const TOOLS: Record<string, Def> = {
             : 'That text is not in the file. Read the file first.',
         )
       writeInside(
-        c.place.folder,
-        String(a.path),
+        ...at(a, c),
         t.replace(String(a.find), () => String(a.replace)),
       )
-      return { text: `Changed ${a.path}.` }
+      return { text: `Changed ${saved(a, c)}.` }
     },
   },
   git_commit: {
     group: 'command',
     risky: true,
     description: 'Commit changes in the workspace git repository. Git history can only be changed with this tool.',
+    full: 'Commit changes in the git repository of your working folder, without starting any of its hooks.',
     params: {
       message: str('Commit message'),
       paths: { type: 'array', items: { type: 'string' }, description: 'Files to include, default all changes' },
@@ -303,18 +324,35 @@ export const TOOLS: Record<string, Def> = {
     risky: true,
     description:
       'Run a bash command in an isolated sandbox. Only /workspace is kept. The public internet works, through a proxy.',
+    full: "Run a bash command on the user's real computer, with the user's own rights and without a sandbox. It starts in your working folder. After 2 minutes it is stopped, and normally so is all it started.",
     params: { command: str('Bash command'), reason: str('What it does, in a few plain words') },
     required: ['command', 'reason'],
     run: async (a, c) => {
-      const r = await runCommand(String(a.command), sockets.proxy, {
-        signal: c.signal,
-        workspace: c.place.folder,
-        home: c.place.home,
-      })
+      const command = String(a.command)
+      const r = c.place.full
+        ? await runOutside(command, { signal: c.signal, cwd: c.place.folder })
+        : await runCommand(command, sockets.proxy, {
+            signal: c.signal,
+            workspace: c.place.folder,
+            home: c.place.home,
+          })
       c.signal.throwIfAborted()
-      return {
-        text: `${r.timedOut ? 'Stopped after 2 minutes.' : `Exit code ${r.code}`}\n${r.output.length > LIMIT ? `[start cut]\n${r.output.slice(-LIMIT)}` : r.output}`,
-      }
+      return outcome(r)
+    },
+  },
+  run_as_admin: {
+    group: 'system',
+    outside: true,
+    risky: true,
+    description:
+      "Run one command as the administrator of the user's real computer, to install a program or change a system setting. The user must allow each one, and their system may ask them for the password. Nobody can answer the command's questions, so add options such as -y. It starts in the administrator's own folder, so use full paths, and it is stopped after 30 minutes.",
+    params: {
+      command: str('One command on one line, without sudo'),
+      reason: str('What it does, in a few plain words'),
+    },
+    required: ['command', 'reason'],
+    run: async (a, c) => {
+      return outcome(await asAdmin(String(a.command), { signal: c.signal, say: c.say }))
     },
   },
   generate_image: {
@@ -360,10 +398,11 @@ export const TOOLS: Record<string, Def> = {
     group: 'apps',
     risky: true,
     description:
-      "Start a program that is installed on the user's computer, such as a browser or a game. The user is asked first. You can't see or control it afterwards.",
-    params: { name: str('Its name as in the app menu, for example Steam') },
+      "Start a program that is installed on the user's computer, such as a browser or a game. It knows what is installed and finds misspelled names, so try it before you search the web. The user is asked first. You can't see or control it afterwards.",
+    params: { name: str('Its name, in the words of the user') },
     required: ['name'],
-    run: async a => ({ text: await openApp(findApp(String(a.name))) }),
+    // The app that the question showed. By now another one could fit the name better.
+    run: async (a, c) => ({ text: await openApp(c.app ?? findApp(String(a.name))) }),
   },
   desktop_screenshot: {
     group: 'desktop',
@@ -468,7 +507,13 @@ function connectedTools(context: number, most: number): string[] {
 }
 /** Whether some of the connected tools did not fit. */
 export const someLeftOut = (names: string[]) => mcpTools().some(t => !names.includes(t.full))
-export function toolsFor(mode: Mode, sw: Switches, helper = false, context = settings().contextSize): string[] {
+export function toolsFor(
+  mode: Mode,
+  sw: Switches,
+  helper = false,
+  context = settings().contextSize,
+  full = false,
+): string[] {
   const g = new Set<Group>()
   if (!helper) g.add('apps')
   if (sw.web !== false) {
@@ -478,6 +523,7 @@ export function toolsFor(mode: Mode, sw: Switches, helper = false, context = set
   if (mode === 'code' || mode === 'agent') {
     g.add('files')
     g.add('command')
+    if (!helper && canAsk()) g.add('system')
   }
   if (mode === 'agent') {
     g.add('media')
@@ -488,7 +534,7 @@ export function toolsFor(mode: Mode, sw: Switches, helper = false, context = set
   if (!sandboxState().ok) g.delete('command')
   if (!hasBrowser()) g.delete('browser')
   const names = Object.entries(TOOLS)
-    .filter(([, d]) => g.has(d.group))
+    .filter(([n, d]) => g.has(d.group) || (full && n === 'run_command')) // which then needs no sandbox
     .map(([n]) => n)
   return mode === 'chat' ? names : [...names, ...connectedTools(context, MOST_TOOLS - names.length)]
 }
@@ -496,32 +542,40 @@ const schemaOf = ({ full, tool }: ReturnType<typeof mcpTools>[number]) => ({
   type: 'function',
   function: { name: full, description: (tool.description ?? '').slice(0, 600), parameters: tool.inputSchema },
 })
-export function schemas(names: string[]) {
+export function schemas(names: string[], full = false) {
   const ext = new Map(mcpTools().map(t => [t.full, t]))
   return names.map(name => {
     const d = TOOLS[name],
       connected = ext.get(name)
     if (connected) return schemaOf(connected)
     const parameters = { type: 'object', properties: d.params, required: d.required ?? [] }
-    return { type: 'function', function: { name, description: d.description, parameters } }
+    return { type: 'function', function: { name, description: (full && d.full) || d.description, parameters } }
   })
 }
+const CHANGES = ['write_file', 'edit_file'],
+  FILES = [...CHANGES, 'read_file', 'list_files']
+/** Where a file step goes with Full access. Everything after this uses the place found here, and no other. */
+export const spotOf = (name: string, a: Args, place: Place): Spot | undefined =>
+  place.full && FILES.includes(name) ? locate(place.folder, String(a.path ?? '')) : undefined
+
+type Traits = { risky: boolean; outside: boolean; handover: boolean; host: boolean }
 /**
  * Changing files needs a yes inside a project, because those are the user's real files. `host` tools act outside the
- * sandbox, as everything does that answers at an address on this computer.
+ * sandbox, as everything does that answers at an address on this computer. With `full` access commands and changes to
+ * files do too, and so does looking at files that are `away` from the folder of the chat. The names of files are words of
+ * strangers as well, in folders such as Downloads.
  */
-export function traits(
-  name: string,
-  project = false,
-): { risky: boolean; outside: boolean; handover: boolean; host: boolean } {
+export function traits(name: string, project = false, full = false, away = false): Traits {
   const d = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined // other agents name their steps as they like
-  if (d)
+  if (d) {
+    const changes = CHANGES.includes(name)
     return {
-      risky: !!d.risky || (project && (name === 'write_file' || name === 'edit_file')),
-      outside: !!d.outside,
+      risky: !!d.risky || (changes && (project || full)) || away,
+      outside: !!d.outside || (full && name === 'list_files'),
       handover: name === 'hand_over',
-      host: d.group === 'desktop' || d.group === 'apps',
+      host: ['desktop', 'apps', 'system'].includes(d.group) || (full && (changes || name === 'run_command')) || away,
     }
+  }
   const c = mcpTools().find(t => t.full === name)?.conn
   return {
     risky: true,
@@ -536,12 +590,17 @@ export async function examine(
   name: string,
   a: Args,
   place: Place,
-): Promise<{ about: About; target?: Target; media?: string[] }> {
-  if (name === 'write_file' || name === 'edit_file') {
-    const w = describeWrite(place.folder, String(a.path ?? ''))
+  spot?: Spot,
+): Promise<{ about: About; target?: Target; app?: App; media?: string[] }> {
+  const away = spot?.away ? [{ label: 'Place', value: "Outside this chat's folder" }] : []
+  if (spot && !CHANGES.includes(name))
+    return { about: [{ label: name === 'list_files' ? 'Folder' : 'File', value: spot.path }, ...away] }
+  if (CHANGES.includes(name)) {
+    const w = describeWrite(spot ? '/' : place.folder, spot?.path ?? String(a.path ?? ''))
     return {
       about: [
-        { label: 'File', value: w.path },
+        { label: 'File', value: spot?.path ?? w.path },
+        ...away,
         {
           label: 'Effect',
           value:
@@ -551,11 +610,45 @@ export async function examine(
                 ? 'Replaces the file that is there now'
                 : 'Makes a new file',
         },
+        ...(spot && !spot.away
+          ? [{ label: 'For this reply', value: 'Covers only this folder, until the AI reads something new' }]
+          : []),
       ],
     }
   }
   if (name === 'run_command')
-    return { about: [{ label: 'Runs in', value: place.id ? place.folder : 'The sandboxed workspace' }] }
+    return {
+      about: place.full
+        ? [
+            { label: 'Runs in', value: place.folder },
+            { label: 'Can reach', value: 'All your files and programs, because Full access is on' },
+          ]
+        : [{ label: 'Runs in', value: place.id ? place.folder : 'The sandboxed workspace' }],
+    }
+  if (name === 'run_as_admin') {
+    const files = checkAdmin(String(a.command ?? ''))
+    return {
+      about: [
+        { label: 'Runs as', value: 'Administrator. It can change everything on this computer' },
+        {
+          label: 'Password',
+          value: remembered()
+            ? 'Not asked for now, because you gave it a short while ago'
+            : 'Your system asks for it after you press Allow. Alcove never sees it',
+        },
+        ...(files.length ? [{ label: 'Take care', value: `Any program could change this: ${files.join(', ')}` }] : []),
+        ...(runsFromWeb(String(a.command))
+          ? [
+              {
+                label: 'Take care',
+                value:
+                  "This gets a script from the internet and runs it. Alcove can't show you what is in it. Only allow it if you trust the address.",
+              },
+            ]
+          : []),
+      ],
+    }
+  }
   if (name === 'browser_click' || name === 'browser_type') {
     const t = await browserTarget(a.control)
     return {
@@ -570,6 +663,7 @@ export async function examine(
   if (name === 'open_app') {
     const app = findApp(String(a.name ?? ''))
     return {
+      app,
       about: [
         { label: 'App', value: app.name },
         { label: 'Starts', value: app.command.join(' ') },
@@ -585,7 +679,7 @@ export async function examine(
     }
   return { about: aboutCall(name, a) }
 }
-/** A file the agent passes on to a connected service: one from the chat, or one from the workspace. */
+/** A file the agent passes on to a connected service: one from the chat or the workspace, also with Full access. */
 const openFor = (place: Place) => (name: string) => {
   try {
     return fs.readFileSync(mediaFile(name))
@@ -602,6 +696,7 @@ const openFor = (place: Place) => (name: string) => {
 }
 export async function runTool(name: string, args: Args, ctx: Ctx): Promise<Result> {
   const d = TOOLS[name]
+  if (d?.group !== 'system' && traits(name, false, ctx.place.full, ctx.spot?.away).host) loosen()
   if (d) {
     for (const r of d.required ?? []) if (args[r] === undefined || args[r] === '') throw new Error(`"${r}" is missing.`)
     return d.run(args, ctx)

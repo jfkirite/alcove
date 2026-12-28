@@ -1,10 +1,12 @@
 // The built-in agent: sends a chat to the model, runs the tools it asks for, and repeats until it is done.
 import { randomUUID } from 'node:crypto'
+import { appIn, type App } from './apps.ts'
 import { settings } from './config.ts'
 import {
   addMessage,
   getChat,
   getMessages,
+  OVER,
   saveParts,
   touchChat,
   type Chat,
@@ -14,6 +16,7 @@ import {
   type Part,
 } from './db.ts'
 import { complete, listModels, modelFor, type Activity, type ChatMessage } from './engine.ts'
+import { forget, HalfDone, NotGiven, remembered } from './admin.ts'
 import { claimDesktop, stopDesktop } from './desktop.ts'
 import { harnesses, runHarness, type HarnessId } from './harness.ts'
 import { mcpTools } from './mcp.ts'
@@ -22,7 +25,7 @@ import type { Approval } from './config.ts'
 import { notifyApproval, notifyDone } from './notify.ts'
 import { placeFor, samePlace, type Place } from './projects.ts'
 import { findCloud, isCloud, sourceOf, type CloudModel } from './providers.ts'
-import { examine, runTool, schemas, someLeftOut, TOOLS, toolsFor, traits, type Switches } from './tools.ts'
+import { examine, runTool, schemas, someLeftOut, spotOf, TOOLS, toolsFor, traits, type Switches } from './tools.ts'
 import type { Target } from './browser.ts'
 
 export type Event =
@@ -47,7 +50,10 @@ export class Run {
   ended = false
   tainted = false
   startMode = settings().approval
+  startFull = settings().fullAccess
   allowed = new Set<string>()
+  /** Steps the user said no to. A model that asks again gets the same answer without bothering them. */
+  refused = new Set<string>()
   chatId: string
   messageId: string
   place: Place
@@ -112,28 +118,53 @@ export class Run {
   mode(): Approval {
     return STRICT[Math.max(STRICT.indexOf(settings().approval), STRICT.indexOf(this.startMode))]
   }
-  async permit(part: ToolPart): Promise<{ ok: boolean; target?: Target }> {
-    const t = traits(part.name, !!this.place.id),
+  /**
+   * What the next step may reach. Full access is only for the built-in agent itself in Code and Agent, so not for its
+   * helpers, and only in a reply that started with it. Turning it off counts at once.
+   */
+  reach(mode: Mode, depth: number): Place {
+    const full = this.wide() && !depth && (mode === 'code' || mode === 'agent')
+    return full ? { ...this.place, full } : this.place
+  }
+  wide = () => this.startFull && settings().fullAccess
+  async permit(
+    part: ToolPart,
+    place = this.place,
+  ): Promise<{ ok: boolean; target?: Target; app?: App; spot?: ReturnType<typeof spotOf> }> {
+    const spot = spotOf(part.name, part.args, place),
+      t = traits(part.name, !!place.id, place.full, spot?.away),
       screen = part.name.startsWith('desktop_'),
+      // Asked about whatever the user chose and allowed before.
+      always = part.name === 'run_as_admin',
       // A yes to one app or one file says nothing about the next, which a web page or a service could ask for.
-      once = screen || part.name === 'open_app' || sendsFile(part)
+      once =
+        screen ||
+        part.name === 'open_app' ||
+        sendsFile(part) ||
+        always ||
+        !!spot?.away ||
+        (!!place.full && part.name === 'run_command')
     if (t.handover) return { ok: (await this.ask(part, 'handover')) !== 'no' }
     if (screen) claimDesktop(this.id)
     const mode = this.mode()
     if (
-      !t.risky ||
-      mode === 'never' ||
-      (mode === 'untilWeb' && !this.tainted && !t.host) ||
-      (this.allowed.has(part.name) && !once)
+      !always &&
+      (!t.risky ||
+        mode === 'never' ||
+        (mode === 'untilWeb' && !this.tainted && !t.host) ||
+        (this.allowed.has(part.name) && !once))
     )
-      return { ok: true }
-    const seen = await examine(part.name, part.args, this.place)
+      return { ok: true, spot }
+    const open = remembered(),
+      seen = await examine(part.name, part.args, place, spot)
     this.patch(part, { about: seen.about, preview: seen.media, once })
     const note = screen ? notifyApproval(part, d => this.pending.get(part.id)?.(d)) : null
     try {
       const d = await this.ask(part, 'approval')
       if (d === 'always' && !once) this.allowed.add(part.name)
-      return { ok: d !== 'no', target: seen.target }
+      // The question said that the password is asked for, so it is, even if another chat was given it since.
+      if (always && !open && d !== 'no') forget()
+      return { ok: d !== 'no', target: seen.target, app: seen.app, spot }
     } finally {
       note?.close()
     }
@@ -145,7 +176,7 @@ export const runFor = (chatId: string) => [...runs.values()].find(r => r.chatId 
 
 const ROLE: Record<Mode, string> = {
   chat: "You are a helpful assistant running locally on the user's own computer. Answer directly and clearly in Markdown.",
-  code: 'You are a coding assistant running locally. Work in /workspace with the file tools and run_command. Read before you edit, make small changes, and run what you wrote to check it. For a web page, write a self-contained index.html so the user can preview it.',
+  code: 'You are a coding assistant running locally. Read before you edit, and make small changes. For a web page, write a self-contained index.html so the user can preview it.',
   agent:
     "You are an agent running locally on the user's own computer. Plan briefly, then use tools one step at a time and check each result before the next step. Use delegate for separate pieces of research or work. Stop when the task is done and report what you did and what you could not do.",
   image: '',
@@ -156,7 +187,8 @@ const RULES = `Rules for tools:
 - Never type passwords, codes or payment details. When a sign-in, code or CAPTCHA appears, call hand_over and wait.
 - If the user declines a step, do not try it another way. Ask what they want instead.
 - Say so plainly when something failed or was not checked.
-- This is a Linux computer. To start a program for the user, use open_app, never run_command: commands run in a sandbox without a screen.`
+- When a word looks misspelled, take the closest one that makes sense, say in a few words what you took it for, and go on.
+- This is a Linux computer.`
 /** Otherwise the model guesses, or says that it is impossible. */
 const NO_SCREEN =
   "You can't see or use the user's screen here. If they want that, tell them to turn on PC navigation in Settings, start a new chat, choose Agent and press Use my PC."
@@ -165,15 +197,42 @@ const NO_SCREEN =
 const elsewhere = (role: string, m: CloudModel) =>
   `${role.replace(/ running locally( on the user's own computer)?/, '')} You are ${m.name} and run at ${m.provider}, not on the user's computer, so what is said here leaves it. Your tools do run on the user's computer.`
 
-function system(mode: Mode, names: string[], place: Place, cloud?: CloudModel): string {
+/** What it can reach in Code and Agent, so that it neither claims to be locked in nor promises what it can't do. */
+function reachOf(names: string[], place: Place, helper: boolean): string {
+  const has = (n: string) => names.includes(n),
+    real = `the user's project "${place.name}"`
+  const files = place.full
+    ? `The user turned on Full access. Your working folder is ${place.folder}${place.id ? `, ${real}` : ''}. If earlier steps say /workspace, they mean this folder. The file tools and run_command reach everything the user can reach on this computer, not only that folder, and there is no undo. So change or delete only what the task needs, look at files before you change them, and use full paths outside your working folder. Only Alcove's own folders are closed to the file tools.`
+    : `Work in /workspace with the file tools${has('run_command') ? ' and run_command' : ''}.${place.id ? ` You are working in ${real}. /workspace is their real project folder, so change only what the task needs. Look at the existing files before you add or change any.` : ''} You can't reach any other files of the user. If the task needs them, ask the user to open their folder as a project.`
+  const commands = !has('run_command')
+    ? `You can't run commands here, because the closed area they run in is not set up. Never say that you ran or tested something. If ${helper ? 'the task needs that, say so in your report.' : 'the user wants that, tell them to open Setup and look at "Sandbox for commands".'}`
+    : place.full
+      ? `Commands run with the user's own rights, without a sandbox. After 2 minutes they are stopped, and normally so is all they started, so use open_app for a program that should stay open. sudo does not work in them. Never look for another way to get administrator rights.${has('delegate') ? ` Helpers don't have Full access. They only reach ${place.folder}, under the name /workspace.` : ''}`
+      : "Commands run in a sandbox without a screen: they can't see the user's other files or programs, and can't start a program for the user."
+  const changes = has('run_as_admin')
+    ? 'To install a program or change a system setting, use run_as_admin. The user has to allow each command, and their system may then ask them for the password in its own window. Never ask for that password yourself.'
+    : `You can't install programs on this computer or change its settings.${helper ? ' If the task needs that, say so in your report.' : ''}`
+  return [files, commands, changes].join('\n')
+}
+
+export function system(
+  mode: Mode,
+  names: string[],
+  place: Place,
+  helper = false,
+  cloud?: CloudModel,
+  app = '',
+): string {
   const s = settings()
   return [
     cloud && cloud.where !== 'here' ? elsewhere(ROLE[mode], cloud) : ROLE[mode],
+    mode === 'code' && names.includes('run_command') ? 'Run what you wrote to check it.' : '',
+    mode === 'code' || mode === 'agent' ? reachOf(names, place, helper) : '',
     names.length ? RULES : '',
-    names.includes('open_app') && !names.some(n => n.startsWith('desktop_')) ? NO_SCREEN : '',
-    place.id && ['code', 'agent'].includes(mode)
-      ? `You are working in the user's project "${place.name}". /workspace is their real project folder, so change only what the task needs. Look at the existing files before you add or change any.`
+    names.includes('open_app')
+      ? `When the user wants to open, start or play something, call open_app first with the name they wrote, also when you don't know it or it looks misspelled. Search the web only when nothing like it is installed.${app ? ` This message most likely means the installed app "${app}": call open_app with that name now.` : ''}`
       : '',
+    names.includes('open_app') && !names.some(n => n.startsWith('desktop_')) ? NO_SCREEN : '',
     `Today is ${new Date().toDateString()}.`,
     s.userName ? `The user's name is ${s.userName}.` : '',
     s.instructions ? `The user's standing instructions:\n${s.instructions}` : '',
@@ -245,7 +304,10 @@ export function toMessages(history: Past[], vision: boolean, source = ''): ChatM
         out.push({
           role: 'tool',
           tool_call_id: idOf(c),
-          content: c.state === 'declined' ? 'The user declined this step.' : c.result || '(no output)',
+          content:
+            c.state === 'declined'
+              ? 'The user pressed Decline, so this was not done. It says nothing about whether it would have worked. Do not try it again. Ask what they want instead.'
+              : c.result || '(no output)',
         })
       const pics = calls.flatMap(c => (c.media ?? []).filter(f => keep.has(f)).map(pic))
       if (pics.length)
@@ -324,7 +386,6 @@ export function fit(sys: string, msgs: ChatMessage[], tools: unknown[], context:
   return [{ role: 'system', content: sys }, ...list.map(({ synthetic: _s, ...m }) => m)]
 }
 
-const OVER = { progress: undefined, share: undefined, left: undefined, rough: undefined }
 /** Shows what a step is doing. Pictures and videos also know how far they are. Tiny changes are not worth sending. */
 function showProgress(run: Run, part: ToolPart) {
   return (progress: string, share?: number, left?: number, rough?: boolean) => {
@@ -347,16 +408,24 @@ async function loop(run: Run, history: Past[], t: Turn, depth = 0): Promise<stri
     model = cloud ?? listModels().find(m => m.id === t.model),
     vision = (!cloud && !!settings().externalUrl) || !!model?.vision,
     context = cloud?.context ?? settings().contextSize
+  const asked = history.findLast(m => m.role === 'user')?.parts.flatMap(p => (p.type === 'text' ? [p.text] : []))[0]
+  const app = depth || !asked ? '' : appIn(asked)
   let nudges = 0
+  // After a no to opening an app, small models go looking on the web. Without tools they ask, as they should. Services
+  // elsewhere refuse a chat with steps but without tools, and their models do not need this.
+  let ask = false
   for (let round = 0; round < (t.mode === 'chat' ? 12 : 40); round++) {
     run.ctl.signal.throwIfAborted()
-    const names = toolsFor(t.mode, t.switches, depth > 0, context),
-      tools = schemas(names)
+    const full = !!run.reach(t.mode, depth).full,
+      every = toolsFor(t.mode, t.switches, depth > 0, context, full),
+      // A message that names an installed app gets that app first. Small models would search the web all the same.
+      names: string[] = ask && !cloud ? [] : app && !round ? every.filter(n => n === 'open_app') : every,
+      tools = schemas(names, full)
     const told = [...history.flatMap(m => m.parts), ...run.parts].some(p => p.type === 'status' && p.text === LEFT_OUT)
     if (t.mode !== 'chat' && !told && someLeftOut(names)) run.status(LEFT_OUT)
     // Strangers wrote the descriptions of connected tools, and the model reads them with every message.
     if (names.some(n => !Object.hasOwn(TOOLS, n))) run.tainted = true
-    const sys = system(t.mode, names, run.place, cloud)
+    const sys = system(t.mode, names, run.reach(t.mode, depth), depth > 0, cloud, round ? '' : app)
     const own: Part[] = []
     type Words = Extract<Part, { type: 'text' | 'thinking' }>
     const live: { text?: Words; think?: Words } = {}
@@ -412,7 +481,8 @@ async function loop(run: Run, history: Past[], t: Turn, depth = 0): Promise<stri
       }
       return r.text
     }
-    let last = ''
+    let last = '',
+      why = ''
     for (const [n, c] of r.calls.entries()) {
       let args: Record<string, unknown> = {},
         bad = ''
@@ -433,19 +503,31 @@ async function loop(run: Run, history: Past[], t: Turn, depth = 0): Promise<stri
         ...(r.from ? { cloud: { from: r.from, id: c.id, extra: c.extra, echo: n ? undefined : r.echo } } : {}),
       })
       own.push(part)
+      const { reason: _why, ...inputs } = args,
+        step = `${c.name} ${JSON.stringify(inputs).toLowerCase()}`
       if (!names.includes(c.name)) bad = `There is no tool called "${c.name}".`
+      else if (run.refused.has(step)) bad = 'The user already said no to this. Ask what they want instead.'
+      const news = traits(c.name, false, full).outside
       let s0 = Date.now()
       if (bad) run.patch(part, { state: 'failed', result: bad })
       else
         try {
-          const go = await run.permit(part)
+          const place = run.reach(t.mode, depth)
+          const still = () => {
+            if (full && !run.wide()) throw new Error('Full access was turned off, so this step was not done.')
+          }
+          still()
+          const go = await run.permit(part, place)
           if (go.ok) {
             s0 = Date.now()
             samePlace(run.place)
-            if (traits(c.name).outside) run.tainted = true // before it runs: a failure can carry outside text too
+            still()
+            if (news) run.tainted = true // before it runs: a failure can carry outside text too
             const out = await runTool(c.name, args, {
-              place: run.place,
+              place,
               target: go.target,
+              app: go.app,
+              spot: go.spot,
               signal: run.ctl.signal,
               say: showProgress(run, part),
               delegate: (task, title) => delegate(run, task, title, t, depth),
@@ -460,19 +542,35 @@ async function loop(run: Run, history: Past[], t: Turn, depth = 0): Promise<stri
           }
         } catch (e) {
           run.patch(part, {
-            state: 'failed',
-            result: run.ctl.signal.aborted ? 'Stopped.' : (e as Error).message,
+            state: e instanceof NotGiven ? 'declined' : 'failed',
+            result: run.ctl.signal.aborted && !(e instanceof HalfDone) ? 'Stopped.' : (e as Error).message,
             ms: Date.now() - s0,
             ...OVER,
             needs: undefined,
           })
         }
+      // With Full access a yes for the whole reply must not cover what the words just read could ask for.
+      if (run.wide() && news) for (const n of ['write_file', 'edit_file']) run.allowed.delete(n)
       run.ctl.signal.throwIfAborted()
       last = part.state
-      if (part.state === 'declined') break
+      why = part.result ?? 'You declined a step'
+      if (part.state === 'declined') {
+        run.refused.add(step)
+        ask = c.name === 'open_app'
+        break
+      }
+    }
+    // The user wanted an app and nothing else, so there is nothing for the model to add.
+    const opened = app && own.findLast(p => p.type === 'tool' && p.name === 'open_app')
+    if (opened && opened.type === 'tool' && opened.state !== 'failed') {
+      const name = opened.about?.find(a => a.label === 'App')?.value ?? app
+      const text =
+        last === 'declined' ? `OK, I left ${name} closed. What would you like instead?` : `${name} is starting.`
+      run.add({ type: 'text', text })
+      return text
     }
     history = [...history, { role: 'assistant', parts: own.map(p => ('depth' in p ? { ...p, depth: undefined } : p)) }]
-    if (last === 'declined') run.status('You declined a step')
+    if (last === 'declined') run.status(why)
   }
   run.status('Stopped after the maximum number of steps')
   return 'Stopped after the maximum number of steps.'

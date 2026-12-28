@@ -76,7 +76,8 @@ const stamp = (f: string) => {
   const s = fs.statSync(f)
   return `${s.dev}:${s.ino}`
 }
-export type Place = { id: string; folder: string; home: string; name: string; stamp: string }
+/** `full`: with Full access, where the folder is only where work starts and not where it ends. */
+export type Place = { id: string; folder: string; home: string; name: string; stamp: string; full?: boolean }
 export function samePlace(p: Place) {
   if (placeFor(p.id).stamp !== p.stamp)
     throw new Error('The project folder was replaced while the agent was working, so it stopped.')

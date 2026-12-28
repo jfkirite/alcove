@@ -341,6 +341,10 @@
   border-radius: 8px;
   background: var(--sunk);
 }
+/* A command that waits for a yes is shown to its end, so nothing in it can hide below the edge. */
+.tool-body pre.whole {
+  max-height: none;
+}
 .tool-body > img {
   max-width: 100%;
   border: 1px solid var(--line);

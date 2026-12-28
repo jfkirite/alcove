@@ -6,6 +6,7 @@ import path from 'node:path'
 import { pipeline } from 'node:stream'
 import { chatOrThrow, runFlow, runFor, runs, send, type Event } from './agent.ts'
 import { autostart, refreshAutostart, setAutostart, setShortcuts } from './autostart.ts'
+import { canAsk, forget, remembered } from './admin.ts'
 import { closeBrowser, setBrowserProxy } from './browser.ts'
 import { DATA, ROOT, saveSettings, secretFile, settings } from './config.ts'
 import * as db from './db.ts'
@@ -58,6 +59,7 @@ import {
   type PartId,
 } from './setup.ts'
 import { listInside, openInside, readInside } from './files.ts'
+import { endOutside } from './sandbox.ts'
 import { hasEngine, installSystem } from './system.ts'
 import { checkNew, listFolders, placeFor } from './projects.ts'
 import { cloudModels, isCloud, listProviders, offeredModels, removeProvider, saveProvider } from './providers.ts'
@@ -246,12 +248,16 @@ const api: Record<string, Handler> = {
     engine: engineState(),
     downloads: listDownloads(),
     desktop: desktopActive(),
+    /** Whether changes to the system can be made here, and whether the next one goes ahead without the password. */
+    system: { can: canAsk(), open: remembered() },
     running: [...runs.values()].filter(r => !r.ended).map(r => ({ chatId: r.chatId, waiting: r.pending.size > 0 })),
   }),
   'POST settings': b => {
     const { gpuUse, idleMinutes } = settings(),
       s = saveSettings({ ...b, filesDir: settings().filesDir })
     if (s.gpuUse !== gpuUse || s.idleMinutes !== idleMinutes) gpuSettingsChanged(s.gpuUse !== gpuUse)
+    if (s.systemAccess !== 'once' || s.fullAccess) forget()
+    if (!s.fullAccess) endOutside()
     return s
   },
   'POST estimate': b =>
@@ -286,6 +292,7 @@ const api: Record<string, Handler> = {
   'POST setup/features': b => getFeatures(Array.isArray(b.features) ? b.features.map(String) : []),
   'POST setup/shortcuts': b => setShortcuts({ menu: b.menu === true, desktop: b.desktop === true }),
   'POST setup/system': b => installSystem(String(b.id)),
+  'POST access/forget': () => forget(),
   'POST setup/try': b => tryOut(String(b.what), AbortSignal.timeout(280_000)),
   'GET chats/:id': (_b, id) => ({ chat: chatOrThrow(id), messages: db.getMessages(id), runId: runFor(id)?.id }),
   'DELETE chats/:id': (_b, id) => {
@@ -644,6 +651,7 @@ setMcpProxy(proxies.socket)
 setSignInAddress(`${ORIGIN}/oauth/callback`)
 db.closeInterrupted()
 tidyInstalls()
+endOutside() // what an Alcove that crashed left running
 // Someone who can use the app already is not sent through the first steps.
 const known = settings()
 if (!known.setupDone && !known.features && (known.externalUrl || (hasEngine() && listModels().length)))
@@ -666,6 +674,8 @@ async function quit() {
     r.ctl.abort()
     r.save()
   }
+  forget()
+  endOutside()
   stopDesktop()
   cancelAll()
   await Promise.race([Promise.all([unloadAll(), closeBrowser(), closeMcp()]), new Promise(r => setTimeout(r, 8000))])

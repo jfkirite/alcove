@@ -87,6 +87,11 @@ export function FlowsPage({ state, projectId, web, model, reload, onRun }: Props
               <p className="empty">No flows yet. A new flow starts with three example steps you can change.</p>
             )}
           </div>
+          {state.settings.fullAccess && state.flows.length > 0 && (
+            <p className="note">
+              Full access is on, so steps that write code or use every tool can reach all your files and programs.
+            </p>
+          )}
           {state.flows.map(f => (
             <FlowCard
               key={f.id}

@@ -41,6 +41,10 @@ export type Settings = {
   theme: 'system' | 'light' | 'dark'
   instructions: string
   approval: Approval
+  /** ask: the system asks for the password before every change to it. once: only before the first, for a while. */
+  systemAccess: 'ask' | 'once'
+  /** Lets the built-in agent use everything the user can, outside the sandbox and the open folder. */
+  fullAccess: boolean
   /** Where models and engines go, which take the most space. Empty keeps them beside the chats. Only setup changes it. */
   filesDir: string
   modelsDir: string
@@ -76,6 +80,8 @@ const DEFAULTS: Settings = {
   theme: 'system',
   instructions: '',
   approval: 'ask',
+  systemAccess: 'ask',
+  fullAccess: false,
   filesDir: '',
   modelsDir: '',
   setupDone: false,
@@ -111,6 +117,9 @@ const FILE = path.join(DATA, 'settings.json')
 let current: Settings = { ...DEFAULTS }
 try {
   current = tidy({ ...DEFAULTS, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) })
+  // Whatever a damaged file says, these are only on when it says exactly so.
+  current.fullAccess = current.fullAccess === true
+  if (current.systemAccess !== 'once') current.systemAccess = 'ask'
 } catch {
   /* first start */
 }
@@ -138,6 +147,7 @@ export function saveSettings(patch: Record<string, unknown>): Settings {
   }
   const s = tidy(next as Settings)
   if (!['ask', 'untilWeb', 'never'].includes(s.approval)) throw new Error('Unknown approval setting.')
+  if (!['ask', 'once'].includes(s.systemAccess)) throw new Error('Unknown password setting.')
   if (!['system', 'light', 'dark'].includes(s.theme)) throw new Error('Unknown theme.')
   if (!['off', 'short', 'full'].includes(s.chatThinking)) throw new Error('Unknown thinking setting.')
   if (!['full', 'share'].includes(s.gpuUse)) throw new Error('Unknown graphics memory setting.')

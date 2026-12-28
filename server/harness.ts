@@ -7,13 +7,14 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { acp, asArgs, cut, ended, finish, kill, NotSignedIn, planner, signedOut, streamer, wordsOnly } from './acp.ts'
 import type { ToolPart } from './acp.ts'
+import { loosen } from './admin.ts'
 import { DATA, harnessDir, settings } from './config.ts'
 import type { Message, Part } from './db.ts'
 import { readInside } from './files.ts'
 import type { Run } from './agent.ts'
 import { mediaFile } from './media.ts'
 import { findGit, sandboxedProgram, tidyGit } from './sandbox.ts'
-import { claudePath, hermesReady, sandboxState, which } from './system.ts'
+import { claudePath, hermesReady, noSandbox, sandboxState, which } from './system.ts'
 import { sockets } from './tools.ts'
 
 /** 'alcove' is the built-in agent. The others are named below, or were added by the user. */
@@ -136,7 +137,7 @@ export function harnesses(): Harness[] {
       ready: hermes && !small && box.ok,
       cloud: false,
       missing: !box.ok
-        ? box.reason
+        ? noSandbox()
         : !hermes
           ? 'Hermes Agent is not installed yet. Open Setup to add it.'
           : small
@@ -331,6 +332,7 @@ export async function runHarness(id: HarnessId, run: Run, history: Message[], mo
     prompt = transcript(history)
   try {
     if (id === 'hermes') return await hermes(run, asked, prompt, model)
+    loosen() // the others have the user's own rights
     if (id === 'claude-code') return await claudeCode(run, asked, prompt)
     // What an agent the user added reads is not known, so it could be any of them.
     if (!(await mayStart(run, h, READS[id] ?? Object.values(READS).flat()))) return

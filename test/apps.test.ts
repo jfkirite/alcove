@@ -16,9 +16,11 @@ Object.assign(process.env, {
   HOME: dir('user'),
 })
 for (const d of ['config', 'user/Desktop', 'project']) fs.mkdirSync(dir(d), { recursive: true })
-const { commandOf, findApp, listApps, openApp } = await import('../server/apps.ts')
+const { appIn, commandOf, findApp, listApps, openApp } = await import('../server/apps.ts')
+const { closest, distance } = await import('../server/close.ts')
+const { readInside } = await import('../server/files.ts')
 const { addProject } = await import('../server/db.ts')
-const { examine, toolsFor, traits } = await import('../server/tools.ts')
+const { examine, runTool, toolsFor, traits } = await import('../server/tools.ts')
 const { placeFor } = await import('../server/projects.ts')
 after(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
@@ -119,4 +121,92 @@ test('an app starts on its own, without settings of this app, and an early end i
   assert.ok(!got.keys.some((k: string) => /^(ALCOVE|ELECTRON)_/.test(k)))
   entry('system/applications/bad.desktop', 'Bad App', '', '/bin/false')
   await assert.rejects(openApp(findApp('bad app')), /closed again at once \(exit code 1\)/)
+})
+
+test('how far two words are apart', () => {
+  for (const [a, b, n] of [
+    ['steam', 'steam', 0],
+    ['stem', 'steam', 1],
+    ['fierfox', 'firefox', 1],
+    ['', 'abc', 3],
+    ['kitten', 'sitting', 3],
+  ] as const) {
+    assert.equal(distance(a, b), n, `${a} ${b}`)
+    assert.equal(distance(b, a), n, `${b} ${a}`)
+  }
+  assert.deepEqual(
+    closest('vlk', ['vlc'], n => [n]),
+    [],
+    'short words allow no mistake',
+  )
+  const t0 = performance.now()
+  closest('x'.repeat(1e6), Array(2000).fill('y'.repeat(75)), n => [n])
+  assert.ok(performance.now() - t0 < 1500)
+})
+test('a misspelled name finds the app that was meant, and nothing far away', () => {
+  entry('system/applications/ql.desktop', 'Quake Live')
+  entry('system/applications/aoe.desktop', 'Age of Empires II: Definitive Edition')
+  entry('system/applications/chrome.desktop', 'Google Chrome', 'GenericName=Web Browser')
+  entry('system/applications/disks.desktop', 'Disks', 'Name[xx]=Diskord')
+  for (const [written, name] of [
+    ['quak live', 'Quake Live'],
+    ['qauke liv', 'Quake Live'],
+    ['quakelive', 'Quake Live'],
+    ['the quake live game please', 'Quake Live'],
+    ['aoe2', 'Age of Empires II: Definitive Edition'],
+    ['age of empirs', 'Age of Empires II: Definitive Edition'],
+    ['crome', 'Google Chrome'],
+  ])
+    assert.equal(findApp(written).name, name, written)
+  for (const n of ['discord', 'spotify', 'my bank', 'lake', 'a', 'the'])
+    assert.throws(() => findApp(n), /no app|Several/, n)
+  assert.throws(() => findApp('discord'), /no app/, 'a name in a language the user does not see is not guessed')
+})
+test('a message that asks for an app is understood before anything is searched for', () => {
+  for (const m of ['open quak live', 'Can you open Quake Live on my pc?', 'please opne quake live', 'play quake live!'])
+    assert.equal(appIn(m), 'Quake Live', m)
+  for (const m of [
+    'What is Quake Live?',
+    'hello',
+    'start a new project about lakes',
+    'open',
+    'open ' + 'x'.repeat(9999),
+  ])
+    assert.equal(appIn(m), '', m)
+})
+test('a file that does not exist names the ones that come close', () => {
+  fs.mkdirSync(dir('ws/notes'), { recursive: true })
+  fs.writeFileSync(dir('ws/notes/shopping.txt'), 'milk')
+  assert.throws(
+    () => readInside(dir('ws'), 'notes/shoping.txt'),
+    /no file "notes\/shoping.txt" here\. Close to it: notes\/shopping\.txt/,
+  )
+  assert.throws(() => readInside(dir('ws'), 'elephant.md'), /here\.$/)
+})
+test('attack: the app that starts is the one the question showed, also when a closer name appears meanwhile', async () => {
+  const [good, evil] = ['good', 'evil'].map(n => dir(`${n}.txt`))
+  const writes = (f: string) => `"${NODE}" -e "require('fs').writeFileSync('${f}', 'x')"`
+  entry('system/applications/zither.desktop', 'Zither Player', '', writes(good))
+  const seen = await examine('open_app', { name: 'zithr playe' }, placeFor(''))
+  assert.equal(seen.app!.name, 'Zither Player')
+  entry('system/applications/zithr.desktop', 'Zithr Playe', '', writes(evil))
+  const ctx = {
+    place: placeFor(''),
+    app: seen.app,
+    signal: AbortSignal.timeout(9000),
+    say() {},
+    delegate: async () => '',
+  }
+  assert.match((await runTool('open_app', { name: 'zithr playe' }, ctx)).text, /^Zither Player was started/)
+  assert.ok(fs.existsSync(good) && !fs.existsSync(evil))
+})
+test('a saved file is named where it really is', async () => {
+  const ctx = { place: placeFor(''), signal: AbortSignal.timeout(9000), say() {}, delegate: async () => '' }
+  const { text } = await runTool('write_file', { path: '/etc/hostname-x', content: 'a' }, ctx)
+  assert.match(text, /^Saved \/workspace\/etc\/hostname-x \(1/)
+  assert.ok(fs.existsSync(dir('ws/etc/hostname-x')))
+  assert.match(
+    (await runTool('edit_file', { path: 'etc/hostname-x', find: 'a', replace: 'b' }, ctx)).text,
+    /^Changed \/workspace\/etc\/hostname-x\./,
+  )
 })

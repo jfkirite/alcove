@@ -104,6 +104,15 @@ a.button {
   background: var(--tint);
   color: var(--accent);
 }
+/* Says that something risky is on. */
+.pill.risky {
+  border-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  color: var(--bad);
+}
+.pill.risky:hover {
+  background: color-mix(in srgb, var(--bad) 18%, transparent);
+}
 .pill-group {
   display: flex;
   flex-wrap: wrap;

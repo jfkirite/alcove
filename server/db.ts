@@ -142,6 +142,8 @@ export function saveFlow(f: { id?: string; name: string; steps: FlowStep[] }): F
 export const deleteFlow = (id: string) => {
   db.prepare('DELETE FROM flows WHERE id=?').run(id)
 }
+/** What a step only says while it runs. */
+export const OVER = { progress: undefined, share: undefined, left: undefined, rough: undefined }
 /** Work that was running when the app closed can't resume, so mark it plainly. */
 export function closeInterrupted() {
   for (const r of db
@@ -154,7 +156,14 @@ export function closeInterrupted() {
       m.id,
       m.parts.map(p =>
         p.type === 'tool' && (p.state === 'running' || p.state === 'waiting')
-          ? { ...p, state: 'failed', needs: undefined, result: 'Alcove closed before this finished.' }
+          ? {
+              ...p,
+              state: 'failed',
+              needs: undefined,
+              ...OVER,
+              // The password window may still have been open. What is stored can be too old to tell.
+              result: `Alcove closed before this finished.${p.name === 'run_as_admin' && p.state === 'running' ? ' If it was already changing the system, something may be half done.' : ''}`,
+            }
           : p,
       ),
     )

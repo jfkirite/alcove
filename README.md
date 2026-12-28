@@ -112,13 +112,16 @@ Yes. There is nothing to pay.
 You use it in the same way. The difference is that it runs on your own computer, so it is smaller and makes more mistakes. Check important answers somewhere else.
 
 **Is it private?**
-Your chats, pictures and videos stay on your computer. Two things can go out, and only if you use them: your search words when Alcove searches the web, and your chat when you connect Alcove to another company's AI.
+Your chats, pictures and videos stay on your computer. Two things can go out, and only if you use them: your search words when Alcove searches the web, and your chat when you connect Alcove to another company's AI. If you also turn on **Full access**, that chat can contain any file on your computer, and a tricked AI could send your private files to someone on the internet.
 
 **Can I use ChatGPT, Claude or Gemini in Alcove?**
 Yes, if you have a key from that company. Open **Models** and look for **Models from other services**. A normal ChatGPT, Claude or Gemini plan does not include such a key. You make it on the company's website, and you usually pay for what you use.
 
 **Do I need the internet?**
 Yes, to install it and when it searches the web. The rest works without it.
+
+**Does it need my password?**
+No, you can start without it. Some systems, such as Ubuntu, only let the AI run programs after you allow it once. Your system then asks for your password in its own window, and Alcove never sees it. You can skip this and do it later under **Setup**.
 
 **How long does it take?**
 Here are the times from a gaming PC with a small graphics card. Other computers can be faster or slower.
@@ -142,7 +145,15 @@ You can chat in many languages. The buttons are in English.
 No, it is for adults. The AI in Alcove is "uncensored". That means it almost never refuses a question, and some answers can be unpleasant or wrong. You are responsible for what you make with it.
 
 **Can it break something on my computer?**
-Alcove limits what the AI can do. It only works in the folders you open for it, it asks before it changes them, and it never types your passwords. If you turn on **PC navigation**, it can use your mouse, your keyboard and everything on your screen. This is off at first. Make a copy of important files before you let any AI work on them.
+Alcove limits what the AI can do. It only works in the folders you open for it, it asks before it changes them, and it never types your passwords.
+
+It can ask to install a program or change a setting of your system. You see the command first, and nothing happens until you press **Allow**. Then your system asks for your password in its own window. Alcove never sees it.
+
+Two switches in **Settings** let the AI do much more. Both are off at first:
+- **Full access:** it can read, change and delete all your files and use all your programs, not only the folder you opened. It could also send your private files to someone on the internet.
+- **PC navigation:** it can use your mouse, your keyboard and everything on your screen.
+
+A web page can trick the AI into doing harm with them. Make a copy of important files before you let any AI work on them.
 
 **How do I close it?**
 When you close the window, Alcove stays ready as a small icon near the clock. To close it completely, right-click that icon and choose **Quit Alcove**.

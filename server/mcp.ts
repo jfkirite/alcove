@@ -12,6 +12,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { essence, filesLinked, keep, linksIn, type Answer } from './attach.ts'
+import { loosen } from './admin.ts'
 import { DATA, enginesDir, secretFile, VERSION, writePrivate } from './config.ts'
 import { hide, secretHeaders, secretVariables, serviceAddress } from './net.ts'
 import {
@@ -447,6 +448,7 @@ async function asProgram(c: Connection): Promise<Client> {
     work = folder(c.id, 'files') // never shared with agents
   for (const d of [home, work]) fs.mkdirSync(d, { recursive: true, mode: 0o700 })
   const { command, extra } = resolveProgram(c.command, c.sandbox)
+  if (!c.sandbox) loosen()
   // In a file and not on the command line, which other programs can read and the system writes to its log.
   const secrets = folder(c.id, 'secrets.json')
   if (c.sandbox) writePrivate(secrets, JSON.stringify(c.secrets))

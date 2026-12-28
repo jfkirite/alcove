@@ -292,6 +292,9 @@ else {
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([{ role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]),
     )
+    // Otherwise a word list for spelling is fetched from Google at the first start, and nothing should be without asking.
+    session.defaultSession.setSpellCheckerLanguages([])
+    session.defaultSession.setSpellCheckerEnabled(false)
     session.defaultSession.on('will-download', download)
     session.defaultSession.setPermissionRequestHandler((_w, what, answer) =>
       answer(what === 'clipboard-sanitized-write'),

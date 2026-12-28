@@ -30,6 +30,8 @@ export type Status = {
   engine: { loaded: string; activity: string; log: string[] }
   downloads: Download[]
   desktop: boolean
+  /** Whether Alcove can change the system here, and whether the next change goes ahead without the password. */
+  system: { can: boolean; open: boolean }
   running: { chatId: string; waiting: boolean }[]
 }
 export async function api<T = unknown>(path: string, body?: object, method = body ? 'POST' : 'GET'): Promise<T> {

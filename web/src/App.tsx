@@ -114,6 +114,15 @@ export function App() {
     setView(v)
     tuckAway()
   }
+  const showAccess = () => {
+    go('settings')
+    // Once the page is there.
+    requestAnimationFrame(() => {
+      const s = document.getElementById('full-access')
+      s?.scrollIntoView({ block: 'center' })
+      s?.focus()
+    })
+  }
   const newChat = () => {
     chat.leave()
     setError('')
@@ -218,7 +227,7 @@ export function App() {
       onSend={send}
       onStart={warm}
       onStop={() => api(`runs/${chat.runId}/stop`, {}).catch(fail)}
-      onView={go}
+      onView={v => (v === 'access' ? showAccess() : go(v))}
     />
   )
   const home = () => {
@@ -395,7 +404,11 @@ export function App() {
       {picking && (
         <FolderPicker
           title="Open a folder as a project"
-          note="Agents in this project can read and change the real files in this folder, and nothing outside it."
+          note={
+            settings.fullAccess
+              ? 'Agents in this project work with the real files in this folder. Full access is on, so they can reach all your other files too.'
+              : 'Agents in this project can read and change the real files in this folder, and nothing outside it.'
+          }
           action="Open this folder"
           onPick={addProject}
           onClose={() => setPicking(false)}

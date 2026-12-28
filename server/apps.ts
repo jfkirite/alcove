@@ -4,11 +4,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { desktopFolder } from './autostart.ts'
+import { closest } from './close.ts'
 import { WORKSPACE } from './config.ts'
 import { listProjects } from './db.ts'
-import { ownScope, which } from './system.ts'
+import { ownScope, userEnv, which } from './system.ts'
 
-export type App = { name: string; command: string[]; terminal: boolean; words: string[] }
+/** `words` are its names and kinds in every language, `names` only those this user sees. */
+export type App = { name: string; command: string[]; terminal: boolean; words: string[]; names: string[] }
 
 const PLACES = () => {
   const home = os.homedir()
@@ -21,6 +23,7 @@ const PLACES = () => {
   ]
   return [...new Set(share.filter(d => path.isAbsolute(d)).map(d => path.join(d, 'applications')))]
 }
+const LANGUAGE = (process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '').slice(0, 2)
 const plain = (s: string) =>
   s
     .normalize('NFD')
@@ -70,6 +73,7 @@ function read(file: string): (App & { hidden: boolean }) | null {
     terminal: entry.Terminal === 'true',
     hidden:
       [entry.Hidden, entry.NoDisplay].includes('true') || gone(command[0]) || (!!entry.TryExec && gone(entry.TryExec)),
+    names: [entry.Name, entry[`Name[${LANGUAGE}]`] ?? '', entry.GenericName ?? ''].map(plain).filter(Boolean),
     words: Object.keys(entry)
       .filter(k => /^(Name|GenericName)(\[|$)/.test(k))
       .map(k => plain(entry[k])),
@@ -115,18 +119,41 @@ export function listApps(): App[] {
   return [...apps.values()]
 }
 
-/** The one program that fits a name, or an error that helps to find it. */
+/** Words around a name that are not part of it. */
+const AROUND =
+  /^(?:(?:the|my|a|an|up)\s)+|\s(?:app|game|program|application|please|now|for me|on my (?:pc|computer|laptop))$/g
+const joined = (s: string) => s.replaceAll(' ', '')
+/** "aoe2" for Age of Empires II, "vsc" for Visual Studio Code. */
+const initials = (s: string) =>
+  s
+    .split(' ')
+    .map(x => ({ ii: '2', iii: '3', iv: '4' })[x] ?? (/^\d+$/.test(x) ? x : x[0]))
+    .join('')
+/** All runs of words in a name as long as the wanted one, so that "crome" finds Google Chrome. */
+const runs = (name: string, words: number) => {
+  const all = name.split(' ')
+  return [
+    joined(name),
+    ...all.map((_, i) => all.slice(i, i + words).join('')).filter((_, i) => i + words <= all.length),
+  ]
+}
+
+/** The one program that fits a name, also a misspelled one, or an error that helps to find it. */
 export function findApp(wanted: string, apps = listApps()): App {
-  const w = plain(wanted),
-    all = w.split(' ')
+  let w = plain(wanted)
+  while (AROUND.test(w) && w.replace(AROUND, '').trim()) w = w.replace(AROUND, '').trim()
+  const all = w.split(' ')
   const has = (text: string, words: string[]) => words.every(x => ` ${text} `.includes(` ${x} `))
   const ways: ((a: App) => boolean)[] = [
     a => a.words.includes(w),
+    a => a.words.some(n => joined(n) === joined(w)),
     a => a.words.some(n => n.startsWith(`${w} `)),
     a => a.words.some(n => has(n, all)),
     a => has(w, plain(a.name).split(' ')),
+    a => joined(w).length > 2 && a.words.some(n => initials(n).startsWith(joined(w))),
   ]
-  const fits = (w && ways.map(way => apps.filter(way)).find(l => l.length)) || []
+  const near = () => closest(joined(w), apps, a => a.names.flatMap(n => runs(n, all.length)))
+  const fits = (w && [...ways.map(way => () => apps.filter(way)), near].map(f => f()).find(l => l.length)) || []
   const names = (l: App[]) =>
     l
       .slice(0, 8)
@@ -134,20 +161,30 @@ export function findApp(wanted: string, apps = listApps()): App {
       .join(', ')
   if (fits.length > 1) throw new Error(`Several apps fit "${wanted}": ${names(fits)}. Ask the user which one.`)
   if (!fits.length) {
-    const near = apps.filter(a => a.words.some(n => n.split(' ').some(x => x.length > 2 && all.includes(x))))
-    throw new Error(`There is no app called "${wanted}" here.${near.length ? ` Close to it: ${names(near)}.` : ''}`)
+    const some = apps.filter(a => a.words.some(n => n.split(' ').some(x => x.length > 2 && all.includes(x))))
+    throw new Error(`There is no app called "${wanted}" here.${some.length ? ` Close to it: ${names(some)}.` : ''}`)
   }
   if (fits[0].terminal) throw new Error(`${fits[0].name} runs in a terminal, so the user has to open it.`)
   return fits[0]
 }
 
+/** Words that ask to open something, with the usual slips. */
+const OPEN =
+  /^(?:(?:hey|hi|ok|please|pls|can you|could you|would you|i want to|i wanna|let's|alcove),?\s+)*(?:open|opne|oepn|opem|start|strat|sart|launch|lauch|play|paly)\s+(.{2,60}?)\s*[.!?]*$/i
+/** The installed app that a message asks for, so that the model looks here first and not on the internet. */
+export function appIn(message: string): string {
+  const m = OPEN.exec(message.trim())
+  try {
+    return m ? findApp(m[1]).name : ''
+  } catch {
+    return ''
+  }
+}
+
 /** Starts it the way the app menu would, on its own, so it stays open when this app quits. */
 export async function openApp(app: App): Promise<string> {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !/^(ALCOVE_|ELECTRON_|APPDIR$|APPIMAGE$|ARGV0$|OWD$)/.test(k)),
-  )
   const [program, ...args] = [...ownScope(), ...app.command]
-  const child = spawn(program, args, { cwd: os.homedir(), env, detached: true, stdio: 'ignore' })
+  const child = spawn(program, args, { cwd: os.homedir(), env: userEnv(), detached: true, stdio: 'ignore' })
   const ended = await new Promise<number | null>((ok, no) => {
     child.once('error', no)
     child.once('exit', code => ok(code))

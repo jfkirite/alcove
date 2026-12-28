@@ -74,7 +74,7 @@ type Props = {
   /** The first words of a message are being typed. */
   onStart: () => void
   onStop: () => void
-  onView: (view: 'models' | 'settings') => void
+  onView: (view: 'models' | 'settings' | 'access') => void
 }
 export function Composer({
   state,
@@ -162,6 +162,7 @@ export function Composer({
       : works
         ? harness.warning
         : ''
+  const full = works && builtIn && state.settings.fullAccess
   const leaves = !media && builtIn ? sentTo(model) : ''
 
   return (
@@ -255,6 +256,17 @@ export function Composer({
                 Web
               </Pill>
             )}
+            {full && (
+              <button
+                type="button"
+                className="pill risky"
+                title="The AI can reach all your files and programs. Press to see the switch in Settings."
+                onClick={() => onView('access')}
+              >
+                <Icon name="alert" size={16} />
+                Full access
+              </button>
+            )}
             {mode === 'agent' && builtIn && (
               <Pill
                 on={choice.desktop && state.settings.desktopControl}
@@ -334,11 +346,18 @@ export function Composer({
           </div>
         </div>
       </div>
-      {[note, warning, leaves, time()].filter(Boolean).map(t => (
-        <p key={t} className="note" role="status">
-          {t}
-        </p>
-      ))}
+      {[
+        note,
+        warning,
+        leaves && full ? `${leaves} With Full access, that can be any file on your computer.` : leaves,
+        time(),
+      ]
+        .filter(Boolean)
+        .map(t => (
+          <p key={t} className="note" role="status">
+            {t}
+          </p>
+        ))}
     </form>
   )
 }

@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { BASE, enginesDir, harnessDir, modelsDir, ROOT, saveSettings, settings } from './config.ts'
+import { canAsk } from './admin.ts'
 import { shortcuts } from './autostart.ts'
 import { listProjects } from './db.ts'
 import { complete, modelFor, suits } from './engine.ts'
@@ -15,10 +16,10 @@ import { generate } from './media.ts'
 import { checkFolder, under } from './projects.ts'
 import {
   bestVariant,
-  canAsk,
   claudePath,
   comfyFolder,
   distro,
+  engineEnv,
   engineLibraries,
   oldSystem,
   hardware,
@@ -190,7 +191,7 @@ const WORK: Record<PartId, (job: Job) => Promise<void>> = {
       if (!fs.existsSync(path.join(flat, 'llama-server')))
         throw new Error('The engine download did not contain the expected program.')
       job.step = 'Checking that it runs'
-      await exec(job, path.join(flat, 'llama-server'), ['--version'], { env: { LD_LIBRARY_PATH: flat } })
+      await exec(job, path.join(flat, 'llama-server'), ['--version'], { env: engineEnv(flat) })
       fs.rmSync(path.join(enginesDir(), dir), { recursive: true, force: true })
       fs.renameSync(flat, path.join(enginesDir(), dir))
       fs.writeFileSync(path.join(enginesDir(), 'llama-current'), dir)

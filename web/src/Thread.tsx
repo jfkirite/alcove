@@ -23,6 +23,7 @@ const TOOLS: Record<string, [name: string, detail?: string]> = {
   write_file: ['Write file', 'path'],
   edit_file: ['Edit file', 'path'],
   run_command: ['Run command', 'reason'],
+  run_as_admin: ['Change the system', 'reason'],
   git_commit: ['Commit changes', 'message'],
   generate_image: ['Make image', 'prompt'],
   generate_video: ['Make video', 'prompt'],
@@ -113,9 +114,10 @@ function Facts({ rows, strong }: { rows: [string, unknown][]; strong?: boolean }
   )
 }
 
+const runs = (p: ToolPart) => p.name === 'run_command' || p.name === 'run_as_admin'
 /** The command or file text of a step, which reads better on its own than in a list. */
 const bodyOf = (p: ToolPart) =>
-  visible(String((p.name === 'run_command' ? p.args.command : p.name === 'write_file' ? p.args.content : '') ?? ''))
+  visible(String((runs(p) ? p.args.command : p.name === 'write_file' ? p.args.content : '') ?? ''))
 
 type StepProps = { part: ToolPart; runId?: string; open: boolean; onAnimate: (file: string) => void }
 function Step({ part: p, runId, open: openAtFirst, onAnimate }: StepProps) {
@@ -227,7 +229,7 @@ function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
       {p.preview?.map(f => (
         <img key={f} src={`/media/${f}`} alt="The part of your screen this step would use" />
       ))}
-      {body ? <pre>{body}</pre> : <Facts rows={rest} />}
+      {body ? <pre className={runs(p) ? 'whole' : ''}>{body}</pre> : <Facts rows={rest} />}
       {!!p.args.reason && <p className="note">The agent's reason: {visible(String(p.args.reason))}</p>}
       {texts.some(t => visible(t) !== t) && (
         <p className="note">
@@ -270,7 +272,7 @@ function Thinking({ part, live, open: openAtFirst }: { part: Words; live: boolea
 }
 
 /** Notes that matter even when details are hidden. */
-const ALWAYS_SHOWN = /stopped|declined|cut off|left out|cloud|usage|memory is short|can't use tools/i
+const ALWAYS_SHOWN = /stopped|declined|password|cut off|left out|cloud|usage|memory is short|can't use tools/i
 
 type ReplyProps = { parts: Part[]; runId?: string; details: boolean; onAnimate: (file: string) => void }
 function Reply({ parts, runId, details, onAnimate }: ReplyProps) {

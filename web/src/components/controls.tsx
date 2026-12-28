@@ -70,8 +70,15 @@ export function arrowKeys(e: React.KeyboardEvent<HTMLElement>) {
   next?.click()
 }
 
-type SwitchProps = { on: boolean; onChange: (on: boolean) => void; label: string; note?: ReactNode; disabled?: boolean }
-export function Switch({ on, onChange, label, note, disabled }: SwitchProps) {
+type SwitchProps = {
+  on: boolean
+  onChange: (on: boolean) => void
+  label: string
+  note?: ReactNode
+  disabled?: boolean
+  id?: string
+}
+export function Switch({ on, onChange, label, note, disabled, id }: SwitchProps) {
   return (
     <label className="switch">
       <span className="switch-text">
@@ -79,6 +86,7 @@ export function Switch({ on, onChange, label, note, disabled }: SwitchProps) {
         {note && <span className="note">{note}</span>}
       </span>
       <input
+        id={id}
         type="checkbox"
         role="switch"
         checked={on}

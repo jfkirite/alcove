@@ -3,7 +3,8 @@ import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { enginesDir, harnessDir, settings } from './config.ts'
+import { asAdmin, canAsk, NotGiven } from './admin.ts'
+import { enginesDir, harnessDir, ROOT, settings } from './config.ts'
 
 const PATHS = [...(process.env.PATH ?? '').split(':'), '/usr/bin', '/usr/local/bin', '/bin']
 export const which = (c: string) =>
@@ -208,6 +209,9 @@ const hint = (pkgs: string) => {
 
 export type Check = { ok: boolean; reason: string; command: string }
 
+/** What the packages bring along for systems without it, put there by packaging/stage.mjs. Run from source, nothing is. */
+const NATIVE = process.env.ALCOVE_NATIVE ?? path.join(ROOT, 'native')
+
 /** What the ready-made engine expects from the system, and the package that brings it. Small installs can lack these. */
 const LIBRARIES: Record<string, Record<Family, string>> = {
   'libgomp.so.1': { debian: 'libgomp1', fedora: 'libgomp', arch: 'gcc-libs', suse: 'libgomp1', other: '' },
@@ -221,11 +225,23 @@ const LIBRARIES: Record<string, Record<Family, string>> = {
   },
   'libstdc++.so.6': { debian: 'libstdc++6', fedora: 'libstdc++', arch: 'gcc-libs', suse: 'libstdc++6', other: '' },
 }
-export function engineLibraries(known = knownLibraries()): Check {
+function lacking(known: string): string[] {
   const lines = known.split('\n').filter(l => l.includes('x86-64'))
-  const missing = Object.keys(LIBRARIES).filter(
-    name => lines.length && !lines.some(l => l.trim().startsWith(`${name} `)),
-  )
+  return Object.keys(LIBRARIES).filter(name => lines.length && !lines.some(l => l.trim().startsWith(`${name} `)))
+}
+const shipped = (library: string) => fs.existsSync(path.join(NATIVE, library, library))
+/** Where the ready-made engine finds its libraries. Each shipped one has its own folder, so that it never takes the
+ *  place of one the system has: graphics drivers need those. Only for the engine, never for another program. */
+export const engineEnv = (dir: string, known = knownLibraries()) => ({
+  LD_LIBRARY_PATH: [
+    dir,
+    ...lacking(known)
+      .filter(shipped)
+      .map(l => path.join(NATIVE, l)),
+  ].join(':'),
+})
+export function engineLibraries(known = knownLibraries()): Check {
+  const missing = lacking(known).filter(l => !shipped(l))
   if (!missing.length || settings().llamaServer) return { ok: true, reason: '', command: '' }
   const packages = [...new Set(missing.map(l => LIBRARIES[l][distro().family]))].join(' ')
   return { ok: false, reason: `This system does not have ${missing.join(' and ')}.`, command: hint(packages) }
@@ -235,17 +251,22 @@ function knownLibraries(): string {
   const tool = ['/sbin/ldconfig', '/usr/sbin/ldconfig', '/usr/bin/ldconfig'].find(f => fs.existsSync(f))
   return tool ? (spawnSync(tool, ['-p'], { encoding: 'utf8', timeout: 5000 }).stdout ?? '') : ''
 }
-let box: { at: number; v: Check; run: string[] } | null = null
+type Box = { v: Check; run: string[] }
+let box: (Box & { at: number }) | null = null
 /** Tries the sandbox for real. If it can't work here, agents get no command tool at all: there is no unprotected fallback. */
 export function sandboxState(): Check {
-  if (box && (box.v.ok || Date.now() - box.at < 10_000)) return box.v
-  const set = (ok: boolean, reason = '', command = '', run: string[] = []) => {
-    box = { at: Date.now(), v: { ok, reason, command }, run }
-    return box.v
+  if (!box || (!box.v.ok && Date.now() - box.at >= 10_000)) box = { ...trySandbox(), at: Date.now() }
+  return box.v
+}
+/** The system's own Bubblewrap comes first: it gets updates, and Ubuntu can only allow that one. */
+export function trySandbox(system = which('bwrap'), apparmor = '/etc/apparmor.d'): Box {
+  const no = (reason: string, command = ''): Box => {
+    const without =
+      "Without the sandbox, agents can write files, but they can't run commands or test what they made. Hermes Agent and some connections need it too."
+    return { v: { ok: false, reason: `${reason} ${without}`, command }, run: [] }
   }
-  const bwrap = which('bwrap')
-  if (!bwrap)
-    return set(false, 'Commands need the sandbox program Bubblewrap, which is not installed.', hint('bubblewrap'))
+  const bwrap = system || [path.join(NATIVE, 'bwrap')].find(f => fs.existsSync(f))
+  if (!bwrap) return no('Commands need the sandbox program Bubblewrap, which is not installed.', hint('bubblewrap'))
   const args = [
     '--unshare-all',
     '--die-with-parent',
@@ -265,28 +286,33 @@ export function sandboxState(): Check {
   ]
   const t = spawnSync(bwrap, args, { timeout: 8000, encoding: 'utf8' })
   if (t.status !== 0) {
-    const why = (t.stderr || t.error?.message || '').trim().split('\n').pop() ?? ''
-    const ubuntu = /uid map|Permission denied|Operation not permitted/i.test(why) && fs.existsSync('/etc/apparmor.d')
-    return set(
-      false,
-      ubuntu
-        ? 'This system blocks the sandbox until Bubblewrap gets a security profile. Run the command below, then check again.'
-        : `The sandbox can't start on this system: ${why}`,
-      ubuntu
-        ? 'sudo apt install apparmor-profiles && sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict'
-        : '',
-    )
+    const why = (t.stderr || t.error?.message || '').trim().split('\n').pop()!.replace(/\.$/, '')
+    if (/uid map|Permission denied|Operation not permitted/i.test(why) && fs.existsSync(apparmor)) {
+      // Newer versions of Ubuntu have the profile already. It only counts for the Bubblewrap of the system.
+      const only = !system && fs.existsSync(path.join(apparmor, 'bwrap-userns-restrict'))
+      return no(
+        'This system blocks the sandbox, the closed area that commands run in, until you allow it once.',
+        only
+          ? 'sudo apt install bubblewrap'
+          : `sudo apt install ${system ? '' : 'bubblewrap '}apparmor-profiles && sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict`,
+      )
+    }
+    // Some systems only run programs that they installed themselves.
+    return system
+      ? no(`The sandbox can't start on this system: ${why}.`)
+      : no(
+          `The sandbox that comes with the app can't start: ${why}. The one from your system may work.`,
+          hint('bubblewrap'),
+        )
   }
   // Memory and process limits need systemd. Without it the sandbox is as closed, only without those limits.
   const run = which('systemd-run'),
     limits = ['--user', '--scope', '--quiet', '--collect', '-p', 'MemoryMax=4G', '-p', 'TasksMax=400', '--']
   const limited = !!run && spawnSync(run, [...limits, '/usr/bin/true'], { timeout: 8000 }).status === 0
-  return set(
-    true,
-    limited ? '' : 'Works, but without memory and process limits, because systemd user services are not available.',
-    '',
-    limited ? [run, ...limits, bwrap] : [bwrap],
-  )
+  const reason = limited
+    ? ''
+    : 'Works, but without memory and process limits, because systemd user services are not available.'
+  return { v: { ok: true, reason, command: '' }, run: limited ? [run, ...limits, bwrap] : [bwrap] }
 }
 let canHold: boolean | undefined
 /** Runs a program so that Linux keeps its memory use to about this much. The rest stays free for everything else. */
@@ -298,15 +324,21 @@ export function heldTo(gb: number): string[] {
 }
 let canPart: boolean | undefined
 /** Runs a program apart from this app, so it shares none of its limits and does not end with it. */
-export function ownScope(): string[] {
+export function ownScope(name = ''): string[] {
   const run = which('systemd-run')
-  const apart = ['--user', '--scope', '--quiet', '--collect', '--']
-  canPart ??= !!run && spawnSync(run, [...apart, '/usr/bin/true'], { timeout: 8000 }).status === 0
-  return canPart ? [run, ...apart] : []
+  const apart = ['--user', '--scope', '--quiet', '--collect']
+  canPart ??= !!run && spawnSync(run, [...apart, '--', '/usr/bin/true'], { timeout: 8000 }).status === 0
+  return canPart ? [run, ...apart, ...(name ? [`--unit=${name}`] : []), '--'] : []
 }
+/** What programs of the user should find around them: everything except what belongs to this app. */
+export const userEnv = () =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !/^(ALCOVE_|ELECTRON_|APPDIR$|APPIMAGE$|ARGV0$|OWD$)/.test(k)),
+  )
+/** Why nothing can run in the sandbox now, for everywhere outside of Setup. */
+export const noSandbox = () => `${sandboxState().reason} Open Setup to see what to do.`
 export function launcher(): string[] {
-  const s = sandboxState()
-  if (!s.ok) throw new Error(s.reason)
+  if (!sandboxState().ok) throw new Error(noSandbox())
   return box!.run
 }
 
@@ -361,8 +393,6 @@ export const asRoot = (command: string) =>
     .replace(/\bdnf install/g, 'dnf install -y')
     .replace(/\bpacman -S/g, 'pacman -S --noconfirm')
     .replace(/\bzypper install/g, 'zypper --non-interactive install')
-/** Whether this desktop can ask for the password itself. The app never sees it. */
-export const canAsk = () => !!which('pkexec')
 /** Installs what a check found missing. Only commands from this file are ever run this way. */
 export async function installSystem(id: string): Promise<void> {
   const checks: Record<string, () => Check> = { sandbox: sandboxState, screen: screenState, engine: engineLibraries }
@@ -370,17 +400,12 @@ export async function installSystem(id: string): Promise<void> {
   if (!check) throw new Error('Unknown program.')
   if (check.ok) return
   if (!check.command || !canAsk()) throw new Error('Your system has to install this. Run the command in a terminal.')
-  await new Promise<void>((ok, no) =>
-    execFile(which('pkexec'), ['/bin/sh', '-c', asRoot(check.command)], { timeout: 900_000 }, (e, out, err) => {
-      box = null
-      if (!e) return ok()
-      const closed = e.code === 126 || e.code === 127
-      const why = `${out}\n${err}`.trim().split('\n').slice(-4).join('\n')
-      no(
-        new Error(
-          closed ? 'The password was not given, so nothing was installed.' : `It could not be installed.\n${why}`,
-        ),
-      )
-    }),
-  )
+  try {
+    const r = await asAdmin(asRoot(check.command))
+    if (r.code !== 0) throw new Error(`It could not be installed.\n${r.output.trim().split('\n').slice(-4).join('\n')}`)
+  } catch (e) {
+    throw e instanceof NotGiven ? new Error('The password was not given, so nothing was installed.') : e
+  } finally {
+    box = null
+  }
 }

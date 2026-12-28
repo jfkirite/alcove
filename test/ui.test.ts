@@ -27,6 +27,8 @@ let browser: Browser
 let page: Page
 const faults: string[] = []
 
+/** Long enough to show whether its end can be seen before it is allowed. */
+const CHANGE = `echo ${'one-of-many-packages '.repeat(31)}&& echo the end`
 /** A stand-in for the language model. */
 async function answer(req: http.IncomingMessage, res: http.ServerResponse) {
   let body = ''
@@ -40,6 +42,9 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse) {
     const command = asked.includes('HIDDEN') ? 'echo \x1b[2Kfine' : 'echo made > made.txt'
     const input = JSON.stringify({ command, reason: 'Make a file' })
     send({ tool_calls: [{ index: 0, id: 'c', function: { name: 'run_command', arguments: input } }] })
+  } else if (asked.includes('CHANGE')) {
+    const input = JSON.stringify({ command: CHANGE, reason: 'Install the game you asked for' })
+    send({ tool_calls: [{ index: 0, id: 'a', function: { name: 'run_as_admin', arguments: input } }] })
   } else if (asked.includes('TIDY')) {
     const input = JSON.stringify({ path: 'Photos/2024', control: 'all of it', element: 'and below', force: true })
     send({ tool_calls: [{ index: 0, id: 't', function: { name: 'box__delete_folder', arguments: input } }] })
@@ -58,8 +63,14 @@ before(async () => {
     path.join(tmp, 'data/settings.json'),
     JSON.stringify({ externalUrl, setupDone: true, userName: 'Sam' }),
   )
+  // The password window of the system is played by a stand-in, which says yes at once.
+  const pkexec = path.join(tmp, 'bin/pkexec')
+  fs.mkdirSync(path.dirname(pkexec))
+  fs.writeFileSync(pkexec, '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 })
   const env = {
     ...process.env,
+    PATH: `${path.dirname(pkexec)}:${process.env.PATH}`,
+    ALCOVE_PKEXEC: pkexec,
     ALCOVE_DATA: path.join(tmp, 'data'),
     ALCOVE_WORKSPACE: path.join(tmp, 'ws'),
     ALCOVE_MODELS: path.join(tmp, 'models'),
@@ -243,6 +254,121 @@ test('a character that can not be seen is marked, and the marks are explained', 
   await button('Decline').click()
   await page.getByText('All done.').nth(1).waitFor()
 })
+/** Measures what is on screen in wide and narrow windows, light and dark. */
+const measure = async (where: string) => {
+  const problems: string[] = []
+  for (const colorScheme of ['light', 'dark'] as const)
+    for (const [width, height] of [
+      [420, 860],
+      [1280, 820],
+    ]) {
+      await page.emulateMedia({ colorScheme })
+      await page.setViewportSize({ width, height })
+      await page.waitForTimeout(200)
+      problems.push(...(await page.evaluate(inspect)).map(p => `${where} at ${width} in ${colorScheme}: ${p}`))
+      const shots = process.env.ALCOVE_SHOTS
+      if (shots) await page.screenshot({ path: `${shots}/${where.replace(/ /g, '-')}-${width}-${colorScheme}.png` })
+    }
+  assert.deepEqual(problems, [])
+}
+const set = (data: object) => page.request.post(`${BASE}/api/settings`, { headers: { 'x-alcove': '1' }, data })
+test('a change to the system shows the whole command, and waits for its own yes', { skip }, async () => {
+  await set({ approval: 'never', systemAccess: 'once' })
+  await button('New chat').click()
+  await mode('Agent')
+  await page.getByLabel('Message').fill('CHANGE please')
+  await page.keyboard.press('Enter')
+  const question = page.getByRole('group', { name: 'Change the system' })
+  await question.getByRole('button', { name: 'Decline' }).waitFor()
+  assert.equal(await question.getByRole('button', { name: 'Allow for this reply' }).count(), 0)
+  assert.match(await question.innerText(), /Administrator.*Your system asks for it after you press Allow/s)
+  await page.setViewportSize({ width: 420, height: 860 })
+  const hidden = await question.locator('pre').evaluate(p => p.scrollHeight - p.clientHeight)
+  assert.ok(hidden <= 0, 'no part of it is hidden below an edge')
+  await measure('system change')
+  await question.getByRole('button', { name: 'Allow' }).click()
+  await page.getByText('All done.').waitFor()
+  await button('Settings').click()
+  const forget = button('Forget it now')
+  await page.getByText('Your password still counts now.').waitFor()
+  await forget.scrollIntoViewIfNeeded()
+  await measure('password counts')
+  await forget.click()
+  await page.getByText('Your password is not remembered now.').waitFor()
+  assert.equal(await forget.count(), 0)
+  await page.waitForTimeout(2200) // the next look at the server says the same
+  assert.equal(await forget.count(), 0)
+  await set({ approval: 'ask', systemAccess: 'ask' })
+})
+test('Full access is turned on only after its warning, and is plain to see while it is on', { skip }, async () => {
+  const mark = page.getByRole('button', { name: 'Full access', exact: true }),
+    full = page.getByRole('switch', { name: 'Full access' })
+  await button('New chat').click()
+  await mode('Code')
+  assert.equal(await mark.count(), 0)
+  await button('Settings').click()
+  assert.equal(await full.isChecked(), false)
+  await full.click()
+  const dialog = page.getByRole('dialog', { name: 'Turn on Full access?' })
+  assert.match(
+    await dialog.innerText(),
+    /delete all your files.*trick it.*send your private files to someone.*Keep copies.*still ask for your password, unless/s,
+  )
+  await measure('full access question')
+  await page.keyboard.press('Escape')
+  assert.equal((await settings()).fullAccess, false)
+  assert.equal(await full.isChecked(), false)
+  await full.click()
+  await dialog.getByRole('button', { name: 'Turn on Full access' }).click()
+  assert.ok(await until(async () => (await settings()).fullAccess && (await full.isChecked())))
+  await full.scrollIntoViewIfNeeded()
+  await measure('full access on')
+  // Together with never asking it needs another yes.
+  await page.getByRole('radio', { name: /^Never ask/ }).click()
+  assert.match(
+    await page
+      .getByRole('radio', { name: /^Never ask/ })
+      .locator('..')
+      .innerText(),
+    /still wait for you, unless Full access is on and this computer lets your account make them without a password/,
+  )
+  const never = page.getByRole('dialog', { name: 'Never ask, with Full access on?' })
+  await never.getByRole('button', { name: 'Cancel' }).click()
+  assert.equal((await settings()).approval, 'ask')
+  const once = page.getByRole('radio', { name: /^Ask for my password once/ }).locator('..')
+  assert.match(
+    await once.innerText(),
+    /stops when the AI uses Full access.*connection runs without the sandbox.*restart/s,
+  )
+  await button('New chat').click()
+  for (const [name, count] of [
+    ['Chat', 0],
+    ['Image', 0],
+    ['Agent', 1],
+    ['Code', 1],
+  ] as const) {
+    await mode(name)
+    assert.equal(await mark.count(), count, name)
+  }
+  await measure('full access mark')
+  await page.getByLabel('Message').fill('COMMAND please')
+  await page.keyboard.press('Enter')
+  const question = page.getByRole('group', { name: 'Run command' })
+  await question.getByRole('button', { name: 'Decline' }).waitFor()
+  assert.match(await question.innerText(), /All your files and programs, because Full access is on/)
+  assert.equal(await question.getByRole('button', { name: 'Allow for this reply' }).count(), 0)
+  await measure('full access command')
+  await question.getByRole('button', { name: 'Decline' }).click()
+  await page.getByText('All done.').waitFor()
+  await mark.click()
+  await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor()
+  assert.ok(await until(() => full.evaluate(e => e === document.activeElement)), 'the mark leads to the switch')
+  await full.click()
+  assert.ok(await until(async () => !(await settings()).fullAccess), 'turning it off asks nothing')
+  await button('New chat').click()
+  await mode('Agent')
+  await page.emulateMedia({ colorScheme: 'dark' })
+})
 test('the question for a connected program shows everything it was given', { skip }, async () => {
   const headers = { 'x-alcove': '1' },
     tool = { name: 'delete_folder', inputSchema: { type: 'object' } }
@@ -377,7 +503,6 @@ test('files attached one right after the other are all kept', { skip }, async ()
 })
 
 test('the first start leads through every step', { skip }, async () => {
-  const set = (body: object) => page.request.post(`${BASE}/api/settings`, { headers: { 'x-alcove': '1' }, data: body })
   const sent: Record<string, unknown> = {}
   let phase = 'new'
   await page.route('**/api/setup', async r => {
@@ -396,12 +521,16 @@ test('the first start leads through every step', { skip }, async () => {
       ask: true,
     })
     for (const x of [...j.parts, ...j.models]) Object.assign(x, { ready: phase === 'ready', job: null })
+    if (phase === 'away')
+      Object.assign(j, { system: { ...j.system, problem: 'Not connected.' }, place: { ...j.place, away: true } })
     if (phase === 'going') j.parts[0].job = { state: 'working', step: 'Downloading', done: 2e8, size: 6e8 }
     return r.fulfill({ json: j })
   })
   for (const what of ['features', 'try', 'shortcuts', 'place', 'system'])
     await page.route(`**/api/setup/${what}`, r => {
       sent[what] = r.request().postDataJSON()
+      if (what === 'features' && phase === 'away')
+        return r.fulfill({ status: 400, json: { error: 'Connect it, or choose another place below.' } })
       if (what === 'features') phase = 'going'
       return r.fulfill({ json: what === 'try' ? { text: 'Welcome home.', ms: 1200 } : { ok: true } })
     })
@@ -427,11 +556,26 @@ test('the first start leads through every step', { skip }, async () => {
   const get = button(/^Download/)
   assert.equal(await get.isDisabled(), true, 'a full drive is noticed before anything is downloaded')
   await look('no room')
+  phase = 'away'
+  await page.reload()
+  await page.getByText('Not connected.').waitFor()
+  await button('Next').click()
+  await page.getByRole('heading', { name: 'Where should everything go?' }).waitFor() // another drive can be picked here
+  await set({ features: 'chat' }) // also when the drive went away during the download
+  await page.reload()
+  await page.getByText('choose another place below').waitFor()
+  await look('drive away')
+  await button('Back').click()
+  await button('Back').click()
+  await page.getByRole('heading', { name: 'Where should everything go?' }).waitFor()
+  await page.getByText('The usual place').waitFor()
+  await set({ features: '' })
   phase = 'bare'
   await page.reload()
   await button('Next').click()
   await button('Next').click()
-  await page.getByText('The model engine needs one more program.').waitFor()
+  await page.getByText("The model engine can't start yet, and everything here needs it.").waitFor()
+  await page.getByText('No libgomp.so.1.').waitFor()
   assert.equal(await get.isDisabled(), true, 'nothing is downloaded for an engine that could not start')
   await look('engine needs a library')
   phase = 'new'
@@ -441,6 +585,8 @@ test('the first start leads through every step', { skip }, async () => {
   await page.getByRole('checkbox', { name: /^Images/ }).click()
   assert.equal(await page.getByText('sudo apt install bubblewrap').count(), 0, 'only coding needs it')
   await page.getByRole('checkbox', { name: /^Coding/ }).click()
+  await page.getByText('You can go on without it, and do this later under Setup.').waitFor()
+  assert.equal(await get.isDisabled(), false, 'a missing sandbox holds nobody back')
   await page.getByText('Do it yourself instead').click()
   await page.getByText('sudo apt install bubblewrap').waitFor()
   await button('Install it for me').click()

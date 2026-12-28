@@ -1,10 +1,13 @@
 // Runs agent commands in a bubblewrap sandbox. Inside it there is a read-only system, one writable folder
 // and a web proxy. The home folder, other programs and the local network are not there at all.
-import { execFile, spawn } from 'node:child_process'
+// Only with Full access, which the user turns on, do commands run outside of it: see runOutside.
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DATA } from './config.ts'
-import { launcher, sandboxState } from './system.ts'
+import { sweep } from './sweep.ts'
+import { launcher, noSandbox, ownScope, sandboxState, userEnv, which } from './system.ts'
 
 const FORWARDER = path.join(import.meta.dirname, 'sandbox-forwarder.mjs')
 const PROXY = 'http://127.0.0.1:3128'
@@ -161,7 +164,7 @@ export function sandboxedProgram(
   }
 }
 
-type CommandResult = { code: number | null; output: string; timedOut: boolean }
+export type CommandResult = { code: number | null; output: string; timedOut: boolean }
 
 type Limits = { signal?: AbortSignal; timeoutMs?: number }
 export async function runCommand(
@@ -169,8 +172,7 @@ export async function runCommand(
   proxySocket: string,
   o: Limits & { workspace: string; home?: string },
 ): Promise<CommandResult> {
-  const box = sandboxState()
-  if (!box.ok) throw new Error(box.reason)
+  if (!sandboxState().ok) throw new Error(noSandbox())
   const ws = o.workspace,
     before = await findGit(ws)
   try {
@@ -221,12 +223,68 @@ export async function gitCommit(
   return add.code ? add : go(['commit', '-m', message])
 }
 
-function spawnSandbox(program: string[], args: string[], o: Limits): Promise<CommandResult> {
+const spawnSandbox = (program: string[], args: string[], o: Limits) => capture([...launcher(), ...args, ...program], o)
+
+/** Marks all commands with Full access of this Alcove, and never those of another one with its own data. */
+const OURS = `alcove-${createHash('sha256').update(DATA).digest('hex').slice(0, 12)}`
+let outside = new AbortController()
+/** Ends every command that runs outside the sandbox, before it returns: the app may be about to quit. */
+export function endOutside() {
+  outside.abort()
+  outside = new AbortController()
+  sweep(OURS)
+}
+let watcher: ChildProcess | undefined
+/** Keeps a program beside this app that ends such commands when the app is gone, also after a crash. */
+function watch() {
+  if (watcher && watcher.exitCode === null && watcher.signalCode === null) return
+  const [program, ...args] = [...ownScope(), process.execPath, path.join(import.meta.dirname, 'sweep.ts'), OURS]
+  watcher = spawn(program, args, { stdio: ['pipe', 'ignore', 'ignore'], env: userEnv(), detached: true })
+  watcher.on('error', () => {})
+  watcher.unref()
+}
+/**
+ * With Full access: a command with the user's own rights, on the real computer. sudo does not work in it, even where it
+ * asks for no password, because changes to the system have a question of their own. That is no wall: a command can have
+ * another program of the system start something, which then has none of these limits and does not end with it.
+ */
+export async function runOutside(command: string, o: Limits & { cwd: string }): Promise<CommandResult> {
+  const limit = which('setpriv'),
+    mark = `${OURS}-${randomUUID()}`,
+    scope = ownScope(mark),
+    off = outside.signal
+  if (!limit) throw new Error('This system has no setpriv, which commands with Full access need.')
+  watch()
+  const r = await capture(
+    [...scope, limit, '--no-new-privs', '--pdeathsig', 'KILL', '--', which('bash'), '-c', command],
+    {
+      ...o,
+      signal: AbortSignal.any([off, ...(o.signal ? [o.signal] : [])]),
+      env: {
+        ...userEnv(),
+        TERM: 'dumb',
+        GIT_TERMINAL_PROMPT: '0',
+        // Only where no scope has the mark: a command can hand its variables on to programs that the user opens later.
+        ...(scope.length ? {} : { ALCOVE_COMMAND: mark }),
+      },
+      mark,
+    },
+  )
+  if (off.aborted) throw new Error('Full access was turned off, so this command was stopped.')
+  return r
+}
+const end = (pid: number) => {
+  try {
+    process.kill(pid, 'SIGKILL')
+  } catch {
+    /* already gone */
+  }
+}
+
+type Outside = { cwd?: string; env?: NodeJS.ProcessEnv; mark?: string }
+function capture([program, ...args]: string[], o: Limits & Outside): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(launcher()[0], [...launcher().slice(1), ...args, ...program], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true,
-    })
+    const child = spawn(program, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
     let out = '',
       dropped = 0,
       timedOut = false
@@ -237,13 +295,7 @@ function spawnSandbox(program: string[], args: string[], o: Limits): Promise<Com
     }
     child.stdout.on('data', add)
     child.stderr.on('data', add)
-    const kill = () => {
-      try {
-        process.kill(-child.pid!, 'SIGKILL')
-      } catch {
-        /* already gone */
-      }
-    }
+    const kill = () => end(-child.pid!)
     const timer = setTimeout(() => {
       timedOut = true
       kill()
@@ -253,6 +305,12 @@ function spawnSandbox(program: string[], args: string[], o: Limits): Promise<Com
     child.on('error', e => {
       clearTimeout(timer)
       reject(e)
+    })
+    child.on('exit', () => {
+      if (!o.mark) return // the sandbox ends with its first program
+      sweep(o.mark)
+      // Something that got away all the same could keep the output open for ever.
+      setTimeout(() => [child.stdout, child.stderr].forEach(s => s.destroy()), 1000).unref()
     })
     child.on('close', code => {
       clearTimeout(timer)

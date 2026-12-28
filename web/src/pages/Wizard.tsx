@@ -23,9 +23,9 @@ function neededBy(info: Info, picked: Feature[]) {
     ...info.models.filter(m => list.some(f => f.models.includes(m.id))),
   ]
 }
-/** System programs that the picked features can't do without. */
-const missingFor = (info: Info, picked: Feature[]) =>
-  info.checks.filter(c => !c.ok && (c.id === 'engine' || (c.id === 'sandbox' && picked.includes('code'))))
+/** Without its libraries the engine can't start, and everything here needs it. Nothing else holds anyone back. */
+const stuck = (info: Info) =>
+  info.parts.some(p => p.id === 'engine' && !p.ready) && info.checks.find(c => c.id === 'engine' && !c.ok)
 /** What is still to download, in bytes. */
 const size = (info: Info, picked: Feature[]) =>
   neededBy(info, picked).reduce((n, x) => n + (x.ready ? 0 : x.left * 1e9), 0)
@@ -89,7 +89,7 @@ export function Wizard({ state, reload }: { state: State; reload: () => void }) 
       lead: 'Your own AI, running on this computer. A few steps and it is ready.',
       body: <Welcome info={info} />,
       next: (
-        <Button look="solid" disabled={!!info.system.problem} onClick={() => setStep(1)}>
+        <Button look="solid" disabled={!!info.system.problem && !info.place.away} onClick={() => setStep(1)}>
           Next
         </Button>
       ),
@@ -109,13 +109,7 @@ export function Wizard({ state, reload }: { state: State; reload: () => void }) 
       lead: 'Pick as much as you like. Anything you leave out can be added later under Setup.',
       body: <Features info={info} picked={picked} onChange={setPicked} onSystem={load} />,
       next: (
-        <Button
-          look="solid"
-          disabled={
-            busy || !picked.length || short(info, picked) || missingFor(info, picked).some(c => c.id === 'engine')
-          }
-          onClick={start}
-        >
+        <Button look="solid" disabled={busy || !picked.length || short(info, picked) || !!stuck(info)} onClick={start}>
           {busy ? 'Starting' : size(info, picked) ? `Download ${gb(size(info, picked))}` : 'Next'}
         </Button>
       ),
@@ -204,7 +198,7 @@ export function Wizard({ state, reload }: { state: State; reload: () => void }) 
               {step === 3 ? 'Skip the rest' : 'Set up later'}
             </Button>
             <span className="space" />
-            {step > 0 && step < 3 && (
+            {step > 0 && (step < 3 || (step === 3 && info.place.away)) && (
               <Button disabled={busy} onClick={() => setStep(step - 1)}>
                 Back
               </Button>
@@ -304,6 +298,8 @@ function Features({ info, picked, onChange, onSystem }: FeaturesProps) {
     const n = size(info, [...others, f]) - size(info, others)
     return n ? `${others.length ? '+ ' : ''}${gb(n)}` : 'Included'
   }
+  const engine = stuck(info)
+  const sandbox = picked.includes('code') && info.checks.find(c => c.id === 'sandbox' && !c.ok)
   return (
     <div className="cards">
       <Card
@@ -331,14 +327,23 @@ function Features({ info, picked, onChange, onSystem }: FeaturesProps) {
       <p className="note">
         {gb(size(info, picked))} to download. {gb(info.place.freeGb * 1e9)} free there.
       </p>
-      {missingFor(info, picked).map(c => (
-        <div className="missing" key={c.id}>
+      {engine && (
+        <div className="missing">
           <p>
-            <b>{c.id === 'engine' ? 'The model engine' : 'Coding'} needs one more program.</b> {c.reason}
+            <b>The model engine can't start yet, and everything here needs it.</b> {engine.reason}
           </p>
-          {c.command && <Missing check={c} onDone={onSystem} />}
+          {engine.command && <Missing check={engine} onDone={onSystem} />}
         </div>
-      ))}
+      )}
+      {sandbox && (
+        <div className="missing">
+          <p>
+            <b>Agents can't run commands yet.</b> {sandbox.reason}
+          </p>
+          <p>You can go on without it{sandbox.command && ', and do this later under Setup'}.</p>
+          {sandbox.command && <Missing check={sandbox} onDone={onSystem} />}
+        </div>
+      )}
       {short(info, picked) && (
         <ErrorText text="That is too much for this place, because 10 GB should stay free. Pick less, or go back and choose another drive." />
       )}

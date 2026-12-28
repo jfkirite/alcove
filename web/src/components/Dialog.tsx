@@ -51,7 +51,9 @@ export function Questions() {
   }
   return (
     <Dialog title={q.title} onClose={() => done(false)}>
-      <p>{q.body}</p>
+      {q.body.split('\n\n').map(p => (
+        <p key={p}>{p}</p>
+      ))}
       <div className="dialog-actions">
         <Button autoFocus onClick={() => done(false)}>
           Cancel

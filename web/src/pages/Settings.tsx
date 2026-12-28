@@ -2,6 +2,8 @@
 import { useEffect, useState } from 'react'
 import { api, type Settings, type State, type Status } from '../api.ts'
 import { Button, Field, Input, Switch } from '../components/controls.tsx'
+import { ask } from '../components/Dialog.tsx'
+import { Icon } from '../components/Icon.tsx'
 import { Select } from '../components/Select.tsx'
 import { ErrorText, Page, Section, useAction } from './page.tsx'
 
@@ -14,12 +16,20 @@ const APPROVALS = [
   {
     value: 'untilWeb',
     name: 'Ask after reading outside content',
-    note: 'Runs commands freely until it has read a web page or file, then asks. With connected tools on, it asks from the start. Screen control always asks.',
+    note: 'Runs commands freely until it has read a web page or file, then asks. With connected tools on, it asks from the start. Screen control and Full access always ask.',
   },
   {
     value: 'never',
     name: 'Never ask',
-    note: 'A web page could trick the agent into using any tool it has, including your screen if that is on.',
+    note: 'A web page could trick the agent into using any tool it has, including your screen and all your files if you turned those on. Changes to the system still wait for you, unless Full access is on and this computer lets your account make them without a password.',
+  },
+] as const
+const PASSWORD = [
+  { value: 'ask', name: 'Ask for my password every time', note: 'The safest choice.' },
+  {
+    value: 'once',
+    name: 'Ask for my password once',
+    note: "Then it isn't asked for again until you quit Alcove, or until 15 minutes pass without a change. You still press Allow each time. Alcove keeps only the permission, never the password. This stops when the AI uses Full access, your screen, one of your programs or another agent such as Codex, and when a connection runs without the sandbox: a program could then press Allow by itself. From then on, your password is asked for every time until you restart the computer.",
   },
 ] as const
 const THEMES = [
@@ -119,6 +129,15 @@ export function SettingsPage({ state, status, reload, onQuit }: Props) {
       e => (e as Error).message,
     )
   const set = (change: Partial<Settings>) => run(api('settings', change).then(reload))
+  const approve = async (approval: Settings['approval']) => {
+    const sure = {
+      title: 'Never ask, with Full access on?',
+      body: 'The AI will run commands, and change or delete any of your files, without asking you first.\n\nA web page or a file could trick it into doing harm, and you would not see a question.',
+      action: 'Never ask',
+      danger: true,
+    }
+    if (approval !== 'never' || !s.fullAccess || (await ask(sure))) void set({ approval })
+  }
   const models = state.models.map(m => ({ value: m.id, label: m.name }))
   const text = (key: keyof Settings, label: string, more: Partial<TextSettingProps> = {}) => (
     <TextSetting label={label} value={String(s[key])} onSave={v => save({ [key]: v })} {...more} />
@@ -132,12 +151,7 @@ export function SettingsPage({ state, status, reload, onQuit }: Props) {
           <legend className="only-read">When agents ask you first</legend>
           {APPROVALS.map(a => (
             <label className="choice" key={a.value}>
-              <input
-                type="radio"
-                name="approval"
-                checked={s.approval === a.value}
-                onChange={() => set({ approval: a.value })}
-              />
+              <input type="radio" name="approval" checked={s.approval === a.value} onChange={() => approve(a.value)} />
               <span className="switch-text">
                 <b>{a.name}</b>
                 <span className="note">{a.note}</span>
@@ -158,6 +172,8 @@ export function SettingsPage({ state, status, reload, onQuit }: Props) {
           note="Open every step with its input, result, reasoning, timing and speed."
         />
       </Section>
+
+      <Access settings={s} system={status?.system} set={set} />
 
       <Section title="Starting and stopping">
         <StartAtLogin />
@@ -300,6 +316,86 @@ export function SettingsPage({ state, status, reload, onQuit }: Props) {
         </pre>
       </Section>
     </Page>
+  )
+}
+
+type AccessProps = {
+  settings: Settings
+  system?: Status['system']
+  set: (change: Partial<Settings>) => Promise<boolean>
+}
+/** What reaches beyond the folder of a chat: changes to the system, and the user's own files and programs. */
+function Access({ settings: s, system, set }: AccessProps) {
+  const { error, run } = useAction()
+  const [forgot, setForgot] = useState(false)
+  useEffect(() => setForgot(false), [system]) // the next look at the server knows it itself
+  const open = !!system?.open && !forgot
+  const full = async (fullAccess: boolean) => {
+    const sure = {
+      title: 'Turn on Full access?',
+      body: [
+        'In Code and Agent, the AI can then read, change and delete all your files and use all your programs, not only the folder you opened. What it deletes can be gone for good.',
+        'A web page or a file could trick it into doing harm. It could also send your private files to someone on the internet. Keep copies of your important files in another place, such as a USB drive.',
+        s.approval === 'never'
+          ? 'You chose "Never ask", so it will do all this without asking you first.'
+          : 'It still asks you before each command, and before it changes a file or looks at one outside the folder.',
+        'Changes to the system still ask for your password, unless this computer lets your account make them without one.',
+      ].join('\n\n'),
+      action: 'Turn on Full access',
+      danger: true,
+    }
+    if (!fullAccess || (await ask(sure))) void set({ fullAccess })
+  }
+  return (
+    <Section title="What Alcove may do on this computer">
+      <p className="note">
+        In Code and Agent, the AI can ask to install a program or change a system setting. You always see the command
+        first, and nothing happens until you press Allow. Then your system asks for your password in its own window.
+        Alcove never sees the password.
+      </p>
+      <fieldset className="form">
+        <legend className="only-read">When your system asks for your password</legend>
+        {PASSWORD.map(p => (
+          <label className="choice" key={p.value}>
+            <input
+              type="radio"
+              name="password"
+              checked={s.systemAccess === p.value}
+              onChange={() => set({ systemAccess: p.value })}
+            />
+            <span className="switch-text">
+              <b>{p.name}</b>
+              <span className="note">{p.note}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <div className="bar access-state" role="status">
+        <Icon name={open ? 'alert' : 'check'} className={`state-icon ${open ? '' : 'ok'}`} />
+        <p className="stretch">
+          {system && !system.can
+            ? "Alcove can't change this system, because it can't find the system's password window (pkexec)."
+            : open
+              ? 'Your password still counts now. The next change will not ask for it.'
+              : 'Your password is not remembered now. The next change will ask for it.'}
+        </p>
+        {open && (
+          <Button onClick={() => run(api('access/forget', {}).then(() => setForgot(true)))}>Forget it now</Button>
+        )}
+      </div>
+      <ErrorText text={error} />
+      <Switch
+        id="full-access"
+        on={s.fullAccess}
+        onChange={full}
+        label="Full access"
+        note={
+          s.fullAccess
+            ? 'On. In Code and Agent, the AI can read, change and delete all your files and use all your programs. Turn it off when you no longer need it.'
+            : 'Lets the AI in Code and Agent read, change and delete all your files and use all your programs, not only the folder you opened. Leave it off unless you need it.'
+        }
+      />
+    </Section>
   )
 }
 

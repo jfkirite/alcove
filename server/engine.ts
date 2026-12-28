@@ -7,7 +7,7 @@ import path from 'node:path'
 import { askCloud, readChat } from './cloud.ts'
 import { DATA, enginesDir, modelsDir, settings } from './config.ts'
 import { isCloud } from './providers.ts'
-import { comfyFolder, enginePath, hardware, heldTo, type Hardware } from './system.ts'
+import { comfyFolder, engineEnv, enginePath, hardware, heldTo, type Hardware } from './system.ts'
 
 export type LocalModel = { id: string; name: string; sizeGb: number; vision: boolean; moe: boolean }
 export type Activity = 'idle' | 'chat' | 'code' | 'agent' | 'image' | 'video'
@@ -273,7 +273,7 @@ async function launch(
       ...process.env,
       LLAMA_API_KEY: key,
       ...(path.isAbsolute(enginePath()) && enginePath().startsWith(enginesDir())
-        ? { LD_LIBRARY_PATH: path.dirname(enginePath()) }
+        ? engineEnv(path.dirname(enginePath()))
         : {}),
     },
   })
