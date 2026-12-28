@@ -104,7 +104,7 @@ export function setShortcuts(o: { menu: boolean; desktop: boolean }) {
     }
   }
 }
-function desktopFolder(): string {
+export function desktopFolder(): string {
   try {
     const d = execFileSync('xdg-user-dir', ['DESKTOP'], { timeout: 3000, encoding: 'utf8' }).trim()
     if (path.isAbsolute(d) && d !== os.homedir()) return d

@@ -43,9 +43,12 @@ As a guide, with a 6 GB NVIDIA card: Qwen3.5 4B writes about 47 tokens a second,
 - **Room for the rest of your computer.** While a video is made, about half of your memory stays free.
 - **Download.** Save any picture or video you made to your Downloads folder with one press.
 - **Vision.** Attach a picture, or let an agent look at its browser.
+- **Opening apps.** "Open Steam" starts an installed program from the app menu or the desktop, after you allow it. The question shows the command that will run. The agent can't see or control the program.
 - **PC navigation.** An agent can see and use your screen, if you turn it on. Works through the desktop's own remote-control permission on KDE Plasma and GNOME.
-- **Connections.** Use MCP tools from other programs, and let programs such as Claude Code use your local models.
-- **Other agents.** Hermes Agent runs in the sandbox on your local model. Claude Code can take over a chat too, which sends that chat to Anthropic.
+- **Connections.** Use the tools of any MCP server, as a program or at an address, with browser sign-in (OAuth) or keys. Any service with an OpenAPI or Swagger description works too: its operations become tools. You choose which tools agents get. The other way round, programs such as Claude Code can use your local models.
+- **Models from other services.** Add OpenAI, Anthropic, Gemini, Grok, DeepSeek, Mistral, OpenRouter, or any service or server that works like OpenAI, with your own key. Chats with those models are sent to that service. Nothing is sent unless you pick one.
+- **Other agents.** Hermes Agent runs in the sandbox on your local model. Codex, Claude Code, Antigravity, Gemini CLI and any other program that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can take over a chat too. They run with your own rights and send that chat to the company behind them, under your own account.
+- **Sound and 3D models.** What connected services make is played or shown in the chat: MP3, WAV, OGG, FLAC, M4A and GLB. Models that use Draco, meshopt or KTX2 compression can only be downloaded.
 - **Details.** See every step, its input and result, the model's reasoning, timing and speed.
 - **The right model for the work.** Chat uses your lightest model and thinks briefly, so it answers fast. It starts loading at your first letter. Code, agents, images and video use the strongest one your computer can run. You can always choose yourself.
 - **By the clock.** Close the window and the app keeps working behind an icon in the taskbar. Right-click it to quit, which unloads the model and frees its graphics memory and RAM. It can also start when you log in.

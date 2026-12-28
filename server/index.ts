@@ -23,21 +23,28 @@ import {
   warmUp,
   type ChatMessage,
 } from './engine.ts'
-import { harnesses, type HarnessId } from './harness.ts'
+import { addAgent, harnesses, listAgents, removeAgent } from './harness.ts'
 import { listDownloads, repoFiles, searchHub, startDownload, stopDownload } from './hub.ts'
 import {
+  chooseTools,
   closeMcp,
+  completeSignIn,
   connectAll,
   listConnections,
+  lookAtApi,
   mcpKey,
   removeConnection,
   saveConnection,
   serveMcp,
   setMcpProxy,
+  signOut,
+  startSignIn,
+  toolsOf,
   type Shared,
 } from './mcp.ts'
 import { generate, howLong, listWorkflows, mediaFile, saveImage } from './media.ts'
 import { startProxies } from './net.ts'
+import { setSignInAddress, signInAddress } from './oauth.ts'
 import {
   cancelAll,
   cancelInstall,
@@ -53,6 +60,7 @@ import {
 import { listInside, openInside, readInside } from './files.ts'
 import { hasEngine, installSystem } from './system.ts'
 import { checkNew, listFolders, placeFor } from './projects.ts'
+import { cloudModels, isCloud, listProviders, offeredModels, removeProvider, saveProvider } from './providers.ts'
 import { sockets, webFetch, webSearch } from './tools.ts'
 
 const PORT = Number(process.env.ALCOVE_PORT ?? 7345),
@@ -75,6 +83,14 @@ const TYPES: Record<string, string> = {
   '.gif': 'image/gif',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.weba': 'audio/webm',
+  '.glb': 'model/gltf-binary',
   '.woff2': 'font/woff2',
   '.json': 'application/json',
 }
@@ -110,7 +126,7 @@ function serve(req: IncomingMessage, res: ServerResponse, fd: number, name: stri
   const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '')
   let start = 0,
     end = st.size - 1
-  if (m && Number(m[1]) < st.size) {
+  if (m && Number(m[1]) < st.size && (!m[2] || Number(m[2]) >= Number(m[1]))) {
     start = Number(m[1])
     end = Math.min(m[2] ? Number(m[2]) : end, end)
     res.writeHead(206, { ...h, 'content-range': `bytes ${start}-${end}/${st.size}`, 'content-length': end - start + 1 })
@@ -201,7 +217,7 @@ function readParts(b: Record<string, unknown>): db.Part[] {
 }
 const switches = (b: Record<string, unknown>) => ({ web: b.web !== false, desktop: b.desktop === true })
 const pick = async (b: Record<string, unknown>, mode: string) =>
-  listModels().some(m => m.id === b.model)
+  listModels().some(m => m.id === b.model) || isCloud(String(b.model))
     ? String(b.model)
     : modelFor(mode, Array.isArray(b.images) && b.images.length > 0)
 const titleOf = (p: db.Part[]) =>
@@ -216,6 +232,7 @@ const api: Record<string, Handler> = {
       chats: db.listChats(),
       models,
       auto: await autoModels(models),
+      cloud: cloudModels(),
       harnesses: harnesses(),
       flows: db.listFlows(),
       projects: db.listProjects(),
@@ -240,7 +257,10 @@ const api: Record<string, Handler> = {
   'POST estimate': b =>
     howLong(b.mode === 'video' ? 'video' : 'image', { ...(b.size as object), image: b.image === true }),
   'POST warm': async b => ({
-    started: settings().warmUp && b.harness !== 'claude-code' && warmUp(await pick(b, String(b.mode))),
+    started:
+      settings().warmUp &&
+      !harnesses().some(h => h.id === b.harness && h.cloud) &&
+      warmUp(await pick(b, String(b.mode))),
   }),
   'GET app': () => {
     const e = engineState()
@@ -283,7 +303,7 @@ const api: Record<string, Handler> = {
       mode,
       model: await pick(b, mode),
       switches: switches(b),
-      harness: (['code', 'agent'].includes(mode) ? String(b.harness || 'alcove') : 'alcove') as HarnessId,
+      harness: ['code', 'agent'].includes(mode) ? String(b.harness || 'alcove') : 'alcove',
       size: b.size as object,
     })
     return { chatId: chat.id, runId: run.id }
@@ -331,10 +351,23 @@ const api: Record<string, Handler> = {
   'POST hub/stop': b => stopDownload(String(b.id)),
   'GET connections': () => ({
     list: listConnections(),
+    signInAddress: signInAddress(),
     serve: settings().mcpServe ? { url: `${ORIGIN}/mcp`, key: mcpKey() } : null,
   }),
   'POST connections': b => saveConnection(b),
+  'POST connections/describe': b => lookAtApi(b),
+  'GET connections/:id/tools': (_b, id) => toolsOf(id),
+  'POST connections/:id/tools': (b, id) => chooseTools(id, b.names),
+  'POST connections/:id/signin': (_b, id) => startSignIn(id),
+  'POST connections/:id/signout': (_b, id) => signOut(id),
   'DELETE connections/:id': (_b, id) => removeConnection(id),
+  'GET providers': () => listProviders(),
+  'POST providers': b => saveProvider(b),
+  'POST providers/models': b => offeredModels(b),
+  'DELETE providers/:id': (_b, id) => removeProvider(id),
+  'GET agents': () => listAgents(),
+  'POST agents': b => addAgent(b),
+  'DELETE agents/:id': (_b, id) => removeAgent(id),
   'GET folders': (_b, _i, q) => listFolders(q.get('path') ?? ''),
   'POST projects': b => {
     const folder = checkNew(String(b.folder ?? ''))
@@ -358,7 +391,7 @@ const api: Record<string, Handler> = {
 function duringScreenControl(key: string, id: string) {
   if (!desktopActive()) return
   if (
-    /^(POST settings|POST connections|DELETE connections|POST projects|DELETE projects|POST app\/autostart|POST hub|POST setup|POST flows|POST send)/.test(
+    /^(POST settings|POST connections|DELETE connections|GET oauth|POST providers|DELETE providers|POST agents|DELETE agents|POST projects|DELETE projects|POST app\/autostart|POST hub|POST setup|POST flows|POST send)/.test(
       key,
     ) ||
     (key === 'POST runs/:id/answer' && id !== desktopOwner())
@@ -385,6 +418,32 @@ function events(req: IncomingMessage, res: ServerResponse, id: string) {
   })
 }
 
+const plain = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+/** Where a service sends the user's browser after a sign-in. That browser is not signed in to the app, so anyone may call this. */
+async function signInCallback(res: ServerResponse, q: URLSearchParams) {
+  let title = 'You are signed in',
+    text = 'Go back to Alcove.',
+    code = 200
+  try {
+    duringScreenControl('GET oauth/callback', '')
+    await completeSignIn(q)
+  } catch (e) {
+    title = 'The sign-in did not work'
+    text = `${(e as Error).message} Go back to Alcove and press Sign in again.`
+    code = 400
+  }
+  res.writeHead(code, {
+    'content-type': 'text/html; charset=utf-8',
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+  })
+  res.end(
+    `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>${title}</title><body style="font:18px/1.5 system-ui;max-width:32em;margin:20vh auto;padding:0 24px"><h1 style="font-size:24px">${title}.</h1><p>${plain(text)}</p>`,
+  )
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse) {
   // Only this exact address is served, which stops other sites from reaching the app through a borrowed name.
   if (req.headers.host !== `${HOST}:${PORT}`) {
@@ -404,6 +463,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     return serveMcp(req, res, await readBody(req), shared)
   }
+  if (p === '/oauth/callback' && req.method === 'GET') return signInCallback(res, url.searchParams)
   if (p.startsWith('/preview/')) {
     const [key, project, ...rest] = p.slice(9).split('/')
     if (!same(key, PREVIEW) || !project) {
@@ -581,6 +641,7 @@ fs.rmSync(sockets.model, { force: true })
 modelGate.listen(sockets.model)
 setBrowserProxy(proxies.port)
 setMcpProxy(proxies.socket)
+setSignInAddress(`${ORIGIN}/oauth/callback`)
 db.closeInterrupted()
 tidyInstalls()
 // Someone who can use the app already is not sent through the first steps.

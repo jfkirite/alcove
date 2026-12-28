@@ -48,6 +48,7 @@ const shipped = [
   'marked',
   'dompurify',
   'highlight.js',
+  'three',
   '@fontsource-variable/literata',
   '@fontsource-variable/hanken-grotesk',
   '@fontsource-variable/jetbrains-mono',

@@ -1,6 +1,7 @@
 // Several agents in a row.
 import { useState } from 'react'
-import { api, type Flow, type Model, type State } from '../api.ts'
+import { api, type Flow, type State } from '../api.ts'
+import { sentTo, type AnyModel } from '../choice.ts'
 import { Button, Field, IconButton, Input, Switch } from '../components/controls.tsx'
 import { ask } from '../components/Dialog.tsx'
 import { Icon } from '../components/Icon.tsx'
@@ -35,7 +36,7 @@ type Props = {
   state: State
   projectId: string
   web: boolean
-  model?: Model
+  model?: AnyModel
   reload: () => void
   onRun: (chatId: string) => void
 }
@@ -80,7 +81,7 @@ export function FlowsPage({ state, projectId, web, model, reload, onRun }: Props
                 on={allowWeb}
                 onChange={setAllowWeb}
                 label="Let flows use the web"
-                note={model ? `They run with ${model.name}.` : 'There is no model yet.'}
+                note={model ? `They run with ${model.name}. ${sentTo(model, 'Each run')}` : 'There is no model yet.'}
               />
             ) : (
               <p className="empty">No flows yet. A new flow starts with three example steps you can change.</p>

@@ -6,6 +6,7 @@ import { Button, Input } from '../components/controls.tsx'
 import { Icon } from '../components/Icon.tsx'
 import { Select } from '../components/Select.tsx'
 import { ErrorText, Item, Page, Section, useAction } from './page.tsx'
+import { OtherServices } from './Services.tsx'
 
 type Hit = { id: string; downloads: number; license: string; vision: boolean }
 type Kind = 'chat' | 'diffusion_models' | 'text_encoders' | 'vae' | 'loras'
@@ -34,7 +35,7 @@ export function ModelsPage({ state, status, reload, onDefault }: Props) {
       }),
     )
   return (
-    <Page title="Models" lead="Everything here is stored and run on this computer.">
+    <Page title="Models" lead="The models on this computer, and those of other services if you add any.">
       <ErrorText text={error} />
       <Section title="On this computer">
         {state.models.length ? (
@@ -74,6 +75,7 @@ export function ModelsPage({ state, status, reload, onDefault }: Props) {
         </Section>
       )}
       <Find totalMb={status?.gpu?.totalMb ?? 0} />
+      <OtherServices onChange={reload} />
     </Page>
   )
 }

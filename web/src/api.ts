@@ -5,15 +5,19 @@ import type { Auto, LocalModel as Model } from '../../server/engine.ts'
 import type { harnesses } from '../../server/harness.ts'
 import type { Download, HubFile } from '../../server/hub.ts'
 import type { listConnections } from '../../server/mcp.ts'
-export type { Project, Chat, Flow, Message, Mode, Part, Settings, Download, HubFile, Model }
+import type { CloudModel, listProviders, Offered } from '../../server/providers.ts'
+export type { Project, Chat, Flow, Message, Mode, Part, Settings, Download, HubFile, Model, CloudModel, Offered }
 export type ToolPart = Extract<Part, { type: 'tool' }>
 export type Harness = ReturnType<typeof harnesses>[number]
 export type Connection = ReturnType<typeof listConnections>[number]
+export type Services = ReturnType<typeof listProviders>
 export type State = {
   settings: Settings
   chats: Chat[]
   models: Model[]
   auto: Auto
+  /** Models of other services that the user added. */
+  cloud: CloudModel[]
   harnesses: Harness[]
   flows: Flow[]
   projects: Project[]
@@ -108,11 +112,7 @@ export const MODES: { id: Mode; name: string; hint: string; tries: string[] }[] 
     id: 'chat',
     name: 'Chat',
     hint: 'Ask anything, or attach a picture',
-    tries: [
-      'Explain how my graphics card memory limits which models I can run',
-      'Turn my rough notes into a clear email',
-      'What is in this picture?',
-    ],
+    tries: ['Explain tides to a ten year old', 'Turn my rough notes into a clear email', 'What is in this picture?'],
   },
   {
     id: 'code',

@@ -6,12 +6,24 @@ import { DATA } from './config.ts'
 
 export type Mode = 'chat' | 'code' | 'image' | 'video' | 'agent'
 export type Part =
-  | { type: 'text' | 'thinking'; text: string; ms?: number; depth?: number }
+  /** `from` marks reasoning that the cloud model named here wants back. */
+  | { type: 'text' | 'thinking'; text: string; ms?: number; depth?: number; from?: string }
   | { type: 'status'; text: string }
   | { type: 'step'; title: string }
-  | { type: 'error'; text: string }
+  /** A command is one the user can run in a terminal to put it right. */
+  | { type: 'error'; text: string; command?: string }
   | { type: 'image'; file: string }
-  | { type: 'stats'; model: string; tokens: number; perSecond: number; promptTokens: number; ms: number }
+  | {
+      type: 'stats'
+      model: string
+      tokens: number
+      perSecond: number
+      promptTokens: number
+      ms: number
+      depth?: number
+      /** Something from outside was read before this answer. */
+      outside?: boolean
+    }
   | {
       type: 'tool'
       id: string
@@ -29,8 +41,12 @@ export type Part =
       rough?: boolean
       depth?: number
       needs?: 'approval' | 'handover'
+      /** Every such step is asked about on its own, so a yes can't cover the rest of the reply. */
+      once?: boolean
       about?: { label: string; value: string }[]
       preview?: string[]
+      /** What the cloud model that asked for this step must get back with it. Never sent to another one. */
+      cloud?: { from: string; id: string; extra?: unknown; echo?: Record<string, unknown> }
     }
 export type Message = { id: string; chatId: string; role: 'user' | 'assistant'; parts: Part[]; created: number }
 export type Chat = { id: string; title: string; mode: Mode; created: number; updated: number; projectId: string }

@@ -340,6 +340,21 @@ progress:indeterminate {
 .dialog.wide {
   width: min(580px, calc(100vw - 32px));
 }
+/* Fills the window, for something to look at. */
+.dialog.full {
+  width: calc(100vw - 32px);
+  max-width: none;
+  height: calc(100dvh - 32px);
+}
+.dialog.full .dialog-body {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+}
+.dialog.full .model {
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+}
 .dialog::backdrop {
   background: #0008;
 }

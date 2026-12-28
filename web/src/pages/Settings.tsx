@@ -14,7 +14,7 @@ const APPROVALS = [
   {
     value: 'untilWeb',
     name: 'Ask after reading outside content',
-    note: 'Runs commands freely until it has read a web page or file, then asks. Screen control always asks.',
+    note: 'Runs commands freely until it has read a web page or file, then asks. With connected tools on, it asks from the start. Screen control always asks.',
   },
   {
     value: 'never',

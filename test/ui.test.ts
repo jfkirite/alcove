@@ -37,7 +37,8 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse) {
   res.writeHead(200, { 'content-type': 'text/event-stream' })
   if (messages.at(-1)?.role === 'tool') send({ content: 'All done.' })
   else if (asked.includes('COMMAND')) {
-    const input = JSON.stringify({ command: 'echo made > made.txt', reason: 'Make a file' })
+    const command = asked.includes('HIDDEN') ? 'echo \x1b[2Kfine' : 'echo made > made.txt'
+    const input = JSON.stringify({ command, reason: 'Make a file' })
     send({ tool_calls: [{ index: 0, id: 'c', function: { name: 'run_command', arguments: input } }] })
   } else if (asked.includes('TIDY')) {
     const input = JSON.stringify({ path: 'Photos/2024', control: 'all of it', element: 'and below', force: true })
@@ -225,12 +226,22 @@ test('a command waits for a yes, and a double click can not answer twice', { ski
   await allow.waitFor()
   assert.equal(await allow.isDisabled(), true, 'it waits a moment first')
   assert.ok(!fs.existsSync(path.join(tmp, 'ws/made.txt')))
+  assert.equal(await page.getByText(/^Marks such as/).count(), 0)
   let answers = 0
   page.on('request', r => r.url().endsWith('/answer') && answers++)
   await allow.dblclick()
   await page.getByText('All done.').waitFor()
   assert.equal(answers, 1)
   assert.ok(fs.existsSync(path.join(tmp, 'ws/made.txt')))
+})
+test('a character that can not be seen is marked, and the marks are explained', { skip }, async () => {
+  await page.getByLabel('Message').fill('COMMAND with something HIDDEN')
+  await page.keyboard.press('Enter')
+  await page.locator('pre', { hasText: 'echo [U+001B][2Kfine' }).waitFor()
+  await page.getByText(/^Marks such as/).waitFor()
+  await page.waitForTimeout(700)
+  await button('Decline').click()
+  await page.getByText('All done.').nth(1).waitFor()
 })
 test('the question for a connected program shows everything it was given', { skip }, async () => {
   const headers = { 'x-alcove': '1' },

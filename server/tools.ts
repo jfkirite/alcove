@@ -1,5 +1,6 @@
 // The tools agents can use, and which of them wait for your approval.
 import { execFile } from 'node:child_process'
+import fs from 'node:fs'
 import { settings } from './config.ts'
 import type { Place } from './projects.ts'
 import type { Mode } from './db.ts'
@@ -12,12 +13,13 @@ import {
   browserType,
   type Target,
 } from './browser.ts'
+import { findApp, openApp } from './apps.ts'
 import { desktop } from './desktop.ts'
-import { describeWrite, listInside, readInside, writeInside } from './files.ts'
-import { callMcp, mcpTools } from './mcp.ts'
-import { generate, LONGEST, saveImage } from './media.ts'
+import { describeWrite, listInside, openInside, readInside, writeInside } from './files.ts'
+import { aboutCall, callMcp, mcpTools } from './mcp.ts'
+import { generate, LONGEST, mediaFile, saveImage } from './media.ts'
 import type { Tell } from './progress.ts'
-import { decodeEntities, guardedGet, pageText } from './net.ts'
+import { decodeEntities, guardedGet, isHere, pageText } from './net.ts'
 import { gitCommit, runCommand } from './sandbox.ts'
 import { hasBrowser, sandboxState } from './system.ts'
 
@@ -29,7 +31,7 @@ type Ctx = {
   delegate: (task: string, title: string) => Promise<string>
 }
 export type Result = { text: string; media?: string[] }
-type Group = 'web' | 'browser' | 'files' | 'command' | 'media' | 'team' | 'desktop' | 'person'
+type Group = 'apps' | 'web' | 'browser' | 'files' | 'command' | 'media' | 'team' | 'desktop' | 'person'
 type Args = Record<string, unknown>
 /** risky: waits for the user. outside: returns content written by strangers. */
 type Def = {
@@ -354,6 +356,15 @@ export const TOOLS: Record<string, Def> = {
     required: ['title', 'task'],
     run: async (a, c) => ({ text: clip(await c.delegate(String(a.task), String(a.title))) }),
   },
+  open_app: {
+    group: 'apps',
+    risky: true,
+    description:
+      "Start a program that is installed on the user's computer, such as a browser or a game. The user is asked first. You can't see or control it afterwards.",
+    params: { name: str('Its name as in the app menu, for example Steam') },
+    required: ['name'],
+    run: async a => ({ text: await openApp(findApp(String(a.name))) }),
+  },
   desktop_screenshot: {
     group: 'desktop',
     outside: true,
@@ -440,8 +451,26 @@ const gitAuthor = async () => {
 export const sockets = { proxy: '', model: '' }
 
 export type Switches = { web?: boolean; desktop?: boolean }
-export function toolsFor(mode: Mode, sw: Switches, helper = false): string[] {
+/** What OpenAI takes in one request. */
+const MOST_TOOLS = 128
+/** The connected tools that fit beside the conversation: at most a third of the context, taken from each connection in turn. */
+function connectedTools(context: number, most: number): string[] {
+  const all = mcpTools(),
+    fit = new Set<string>()
+  let room = (context / 3) * 3.2 // in letters, as fit() in agent.ts counts them
+  for (const t of all.toSorted((a, b) => a.turn - b.turn)) {
+    const size = JSON.stringify(schemaOf(t)).length
+    if (size > room || fit.size >= most) continue
+    room -= size
+    fit.add(t.full)
+  }
+  return all.map(t => t.full).filter(n => fit.has(n))
+}
+/** Whether some of the connected tools did not fit. */
+export const someLeftOut = (names: string[]) => mcpTools().some(t => !names.includes(t.full))
+export function toolsFor(mode: Mode, sw: Switches, helper = false, context = settings().contextSize): string[] {
   const g = new Set<Group>()
+  if (!helper) g.add('apps')
   if (sw.web !== false) {
     g.add('web')
     if (mode !== 'chat') g.add('browser')
@@ -461,40 +490,45 @@ export function toolsFor(mode: Mode, sw: Switches, helper = false): string[] {
   const names = Object.entries(TOOLS)
     .filter(([, d]) => g.has(d.group))
     .map(([n]) => n)
-  return mode === 'chat' ? names : [...names, ...mcpTools().map(t => t.full)]
+  return mode === 'chat' ? names : [...names, ...connectedTools(context, MOST_TOOLS - names.length)]
 }
+const schemaOf = ({ full, tool }: ReturnType<typeof mcpTools>[number]) => ({
+  type: 'function',
+  function: { name: full, description: (tool.description ?? '').slice(0, 600), parameters: tool.inputSchema },
+})
 export function schemas(names: string[]) {
   const ext = new Map(mcpTools().map(t => [t.full, t]))
   return names.map(name => {
     const d = TOOLS[name],
-      m = ext.get(name)
-    return {
-      type: 'function',
-      function: d
-        ? {
-            name,
-            description: d.description,
-            parameters: { type: 'object', properties: d.params, required: d.required ?? [] },
-          }
-        : { name, description: (m?.tool.description ?? '').slice(0, 600), parameters: m?.tool.inputSchema },
-    }
+      connected = ext.get(name)
+    if (connected) return schemaOf(connected)
+    const parameters = { type: 'object', properties: d.params, required: d.required ?? [] }
+    return { type: 'function', function: { name, description: d.description, parameters } }
   })
 }
-/** Changing files needs a yes inside a project, because those are the user's real files. `host` tools run outside the sandbox. */
+/**
+ * Changing files needs a yes inside a project, because those are the user's real files. `host` tools act outside the
+ * sandbox, as everything does that answers at an address on this computer.
+ */
 export function traits(
   name: string,
   project = false,
 ): { risky: boolean; outside: boolean; handover: boolean; host: boolean } {
-  const d = TOOLS[name]
+  const d = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined // other agents name their steps as they like
   if (d)
     return {
       risky: !!d.risky || (project && (name === 'write_file' || name === 'edit_file')),
       outside: !!d.outside,
       handover: name === 'hand_over',
-      host: d.group === 'desktop',
+      host: d.group === 'desktop' || d.group === 'apps',
     }
   const c = mcpTools().find(t => t.full === name)?.conn
-  return { risky: true, outside: true, handover: false, host: !c || (c.kind === 'program' && !c.sandbox) }
+  return {
+    risky: true,
+    outside: true,
+    handover: false,
+    host: !c || (c.kind === 'program' ? !c.sandbox : isHere(new URL(c.server ?? c.url))),
+  }
 }
 type About = { label: string; value: string }[]
 /** What a step will really do, worked out by the app and not taken from the model's words. */
@@ -533,6 +567,15 @@ export async function examine(
       ],
     }
   }
+  if (name === 'open_app') {
+    const app = findApp(String(a.name ?? ''))
+    return {
+      about: [
+        { label: 'App', value: app.name },
+        { label: 'Starts', value: app.command.join(' ') },
+      ],
+    }
+  }
   if (name === 'desktop_press')
     return { about: [{ label: 'Presses', value: String((await desktop('label', { element: a.element })).text) }] }
   if (name === 'desktop_click' || name === 'desktop_scroll')
@@ -540,16 +583,21 @@ export async function examine(
       about: [{ label: 'At', value: 'The marked point in this picture of your screen' }],
       media: [shot(String((await desktop('peek', { x: a.x, y: a.y })).jpeg))],
     }
-  const c = mcpTools().find(t => t.full === name)?.conn
-  return {
-    about: c
-      ? [
-          {
-            label: 'Program',
-            value: `${c.name}${c.kind === 'program' ? (c.sandbox ? ', in the sandbox' : ', with full access to your account') : `, at ${c.url}`}`,
-          },
-        ]
-      : [],
+  return { about: aboutCall(name, a) }
+}
+/** A file the agent passes on to a connected service: one from the chat, or one from the workspace. */
+const openFor = (place: Place) => (name: string) => {
+  try {
+    return fs.readFileSync(mediaFile(name))
+  } catch {
+    /* not one from the chat */
+  }
+  const f = openInside(place.folder, name)
+  try {
+    if (f.size > 200_000_000) throw new Error(`"${name}" is too large to send.`)
+    return fs.readFileSync(f.fd)
+  } finally {
+    fs.closeSync(f.fd)
   }
 }
 export async function runTool(name: string, args: Args, ctx: Ctx): Promise<Result> {
@@ -558,13 +606,6 @@ export async function runTool(name: string, args: Args, ctx: Ctx): Promise<Resul
     for (const r of d.required ?? []) if (args[r] === undefined || args[r] === '') throw new Error(`"${r}" is missing.`)
     return d.run(args, ctx)
   }
-  const r = await callMcp(name, args, ctx.signal)
-  const media = r.images.flatMap(i => {
-    try {
-      return [saveImage(i)]
-    } catch {
-      return []
-    }
-  })
-  return { text: clip(r.text), media }
+  const r = await callMcp(name, args, ctx.signal, openFor(ctx.place))
+  return { text: clip(r.text), media: r.media }
 }

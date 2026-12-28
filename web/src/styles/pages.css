@@ -87,6 +87,29 @@
   color: var(--code);
 }
 
+/* A long list to pick from, which scrolls by itself. */
+.offered {
+  max-height: 380px;
+  padding: 0 12px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.offered .item:last-child {
+  border-bottom: 0;
+}
+.reads {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.reads .input {
+  width: 116px;
+  height: 34px;
+}
+
 details .command {
   margin: 6px 0 10px;
   overflow-x: auto;
@@ -125,10 +148,25 @@ details .command {
   gap: 18px;
   width: 100%;
 }
+.form.tight {
+  gap: 8px;
+}
+details > .form {
+  padding: 8px 0 4px;
+}
 .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+.tool-choice {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  max-height: 46dvh;
+  padding: 4px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 details {
   width: 100%;

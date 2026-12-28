@@ -1,7 +1,19 @@
 // The prompt box and its options.
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { about, api, MODES, shortName, type Harness, type Model, type State } from './api.ts'
-import { fitNote, LONGEST_BEST, modelInUse, pickedModel, sizeOf, slot, type Choice } from './choice.ts'
+import { about, api, MODES, type CloudModel, type Harness, type Model, type State } from './api.ts'
+import {
+  agentInUse,
+  callIt,
+  fitNote,
+  LONGEST_BEST,
+  modelInUse,
+  pickedModel,
+  sentTo,
+  sizeOf,
+  slot,
+  type AnyModel,
+  type Choice,
+} from './choice.ts'
 import { arrowKeys, IconButton, OneOf, Pill } from './components/controls.tsx'
 import { Icon } from './components/Icon.tsx'
 import { Select } from './components/Select.tsx'
@@ -84,9 +96,11 @@ export function Composer({
   const { mode } = choice
   const media = mode === 'image' || mode === 'video'
   const works = mode === 'code' || mode === 'agent'
-  const harness = state.harnesses.find(h => h.id === choice.harness && h.ready) ?? state.harnesses[0]
-  const builtIn = !works || harness.id === 'alcove'
-  const model = modelInUse(state, choice, draft.images.length > 0)
+  const harness = agentInUse(state, choice)
+  const builtIn = harness.id === 'alcove'
+  // Other agents that run here only use the models on this computer.
+  const models = builtIn ? state : { ...state, cloud: [] }
+  const model = modelInUse(models, choice, draft.images.length > 0)
   const ready = !busy && (draft.text.trim() !== '' || draft.images.length > 0)
 
   // The box grows with its text, up to the limit set in the styles.
@@ -144,10 +158,11 @@ export function Composer({
 
   const warning =
     !media && builtIn && model && !model.vision && draft.images.length > 0
-      ? `${shortName(model.name)} can't see pictures. Pick a model that can.`
-      : works && harness.cloud
-        ? 'This chat and the workspace files it reads will be sent to Anthropic through your Claude Code account.'
+      ? `${callIt(model)} can't see pictures. Pick a model that can.`
+      : works
+        ? harness.warning
         : ''
+  const leaves = !media && builtIn ? sentTo(model) : ''
 
   return (
     <form
@@ -295,11 +310,12 @@ export function Composer({
           </div>
           <div className="prompt-end">
             {works && <HarnessSelect list={state.harnesses} now={harness} onChange={h => setChoice({ harness: h })} />}
-            {!media && harness.id !== 'claude-code' && (
+            {!media && !harness.cloud && (
               <ModelSelect
                 list={state.models}
+                cloud={models.cloud}
                 now={model}
-                picked={pickedModel(state, choice)?.id ?? ''}
+                picked={pickedModel(models, choice)?.id ?? ''}
                 chat={mode === 'chat'}
                 totalMb={totalMb}
                 onChange={id => setChoice({ picks: { ...choice.picks, [slot(mode)]: id } })}
@@ -318,7 +334,7 @@ export function Composer({
           </div>
         </div>
       </div>
-      {[note, warning, time()].filter(Boolean).map(t => (
+      {[note, warning, leaves, time()].filter(Boolean).map(t => (
         <p key={t} className="note" role="status">
           {t}
         </p>
@@ -340,16 +356,24 @@ function HarnessSelect({ list, now, onChange }: { list: Harness[]; now: Harness;
 
 type ModelSelectProps = {
   list: Model[]
-  now?: Model
+  cloud: CloudModel[]
+  now?: AnyModel
   picked: string
   chat: boolean
   totalMb: number
   onChange: (id: string) => void
   onMore: () => void
 }
-function ModelSelect({ list, now, picked, chat, totalMb, onChange, onMore }: ModelSelectProps) {
+function ModelSelect({ list, cloud, now, picked, chat, totalMb, onChange, onMore }: ModelSelectProps) {
   const about = (m: Model) =>
     [`${m.sizeGb.toFixed(1)} GB`, m.vision && 'sees pictures', fitNote(m.sizeGb * 1e9, totalMb)]
+      .filter(Boolean)
+      .join(', ')
+  const from = (m: CloudModel) =>
+    [
+      `${m.provider}${m.where === 'cloud' ? '' : m.where === 'home' ? ', on your home network' : ', on this computer'}`,
+      m.vision && 'sees pictures',
+    ]
       .filter(Boolean)
       .join(', ')
   const automatic = {
@@ -362,8 +386,17 @@ function ModelSelect({ list, now, picked, chat, totalMb, onChange, onMore }: Mod
       look="plain"
       label="Language model"
       value={picked}
-      shown={now ? shortName(now.name) : 'No model yet'}
-      options={list.length ? [automatic, ...list.map(m => ({ value: m.id, label: m.name, note: about(m) }))] : []}
+      shown={now ? callIt(now) : cloud.length ? 'Pick a model' : 'No model yet'}
+      options={[
+        ...(list.length ? [automatic] : []),
+        ...list.map(m => ({ value: m.id, label: m.name, note: about(m) })),
+        ...cloud.map(m => ({
+          value: m.id,
+          label: m.name,
+          note: from(m),
+          tag: m.where === 'cloud' ? 'cloud' : undefined,
+        })),
+      ]}
       onChange={onChange}
       action={{ label: 'Get more models', run: onMore }}
     />

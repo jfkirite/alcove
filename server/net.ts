@@ -81,11 +81,74 @@ export function assertHost(hostname: string) {
   if (net.isIP(h) ? !isPublicAddress(h) : /(^|\.)localhost$/i.test(h)) throw refuse(h)
 }
 
-export type Page = { url: string; status: number; type: string; body: Buffer }
+export const isHere = (u: URL) => ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)
+/** An address of a service the user connects to: https, or http on this computer, where nobody sits in between. */
+export function serviceAddress(raw: string): URL {
+  const url = URL.parse(raw)
+  if (!url) throw new Error('Enter a full web address. It starts with https://')
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isHere(url)))
+    throw new Error('Use an https address, or http on this computer.')
+  if (url.username || url.password) throw new Error('Leave names and passwords out of the address.')
+  return url
+}
+export const tooLarge = (max: number) => new Error(`The answer is larger than ${Math.round(max / 1e6)} MB.`)
+/** Reads an answer to its end, but never more than this many bytes. */
+export async function readUpTo(r: Response, max: number): Promise<Buffer> {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const c of (r.body ?? []) as AsyncIterable<Uint8Array>) {
+    if ((size += c.length) > max) throw tooLarge(max)
+    chunks.push(c)
+  }
+  return Buffer.concat(chunks)
+}
+/** fetch only says "fetch failed". This says which service, and why. */
+export function unreachable(e: unknown, url: string | URL): Error {
+  const { message, cause } = e as Error & { cause?: { code?: string; message?: string } }
+  if (message !== 'fetch failed') return e as Error
+  const at = new URL(url),
+    why = cause?.code ?? cause?.message
+  if (/^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN)$/.test(why ?? ''))
+    return new Error(
+      `${at.host} can't be reached. ${isHere(at) ? 'Check that it is running.' : 'Check your internet connection and the address.'}`,
+    )
+  return new Error(`${at.host} can't be reached${why ? ` (${why})` : ''}.`)
+}
+/** Ordinary settings travel with the keys, and hiding those would garble text. The name tells most keys apart. */
+const NAMED_SECRET = /key|token|secret|pass|pwd|auth(?!or(_|$))|cred|dsn/i
+/** Addresses and files are no secret, but an address can carry a password. */
+const PLACE = /^(https?:\/\/[^@]+|[~/].*\.\w{1,5})$/
+const secretsIn = (values: Record<string, string>, looks: (word: string) => boolean, places: Record<string, string>) =>
+  Object.entries(values)
+    .flatMap(([name, v]) =>
+      NAMED_SECRET.test(name) || (places[name] ?? 'header') !== 'header' ? [v] : v.split(/\s+/).filter(looks),
+    )
+    .filter(s => !PLACE.test(s))
+/** The keys among the variables of a program, where regions, user names and databases are entered too. */
+export const secretVariables = (values: Record<string, string>) =>
+  secretsIn(values, s => /:\/\/[^/]*@/.test(s) || /^[^./@]{20,}$/.test(s), {})
+/** The keys among the headers and the parts of an address, where most of what a user enters is a key. */
+export const secretHeaders = (values: Record<string, string>, places: Record<string, string> = {}) =>
+  secretsIn(values, s => (s.length >= 16 || (s.length >= 8 && /\d/.test(s))) && s[0] !== '/', places)
+/** Services sometimes repeat a key in an error or an answer. It must not reach a chat or the screen from there. */
+export const hide = (text: string, secrets: string[]) =>
+  secrets
+    .flatMap(s => s.split(/\s+/))
+    .filter(s => s.length >= 6 && !/^(bearer|basic)$/i.test(s))
+    .sort((a, b) => b.length - a.length) // one key can be the beginning of another
+    .reduce((t, s) => t.replaceAll(s, '•••'), text)
 
-export async function guardedGet(raw: string, opts: { signal?: AbortSignal } = {}): Promise<Page> {
+export type Page = { url: string; status: number; type: string; body: Buffer }
+type GetOptions = {
+  signal?: AbortSignal
+  /** Gets a whole file of at most this many bytes, and only over https. Without it, long pages are cut. */
+  file?: number
+}
+
+export async function guardedGet(raw: string, opts: GetOptions = {}): Promise<Page> {
   let url = new URL(raw)
   for (let hop = 0; hop < 6; hop++) {
+    if (opts.file && url.protocol !== 'https:') throw new Error('Files are only fetched over https.')
     if (url.protocol !== 'http:' && url.protocol !== 'https:')
       throw new Error('Only http and https pages can be opened.')
     assertHost(url.hostname)
@@ -99,9 +162,9 @@ export async function guardedGet(raw: string, opts: { signal?: AbortSignal } = {
   throw new Error('The page redirected too many times.')
 }
 
-function once(url: URL, o: { signal?: AbortSignal }): Promise<Page | { redirect: string }> {
-  const max = 3_000_000
-  const timeout = AbortSignal.timeout(25_000)
+function once(url: URL, o: GetOptions): Promise<Page | { redirect: string }> {
+  const max = o.file ?? 3_000_000
+  const timeout = AbortSignal.timeout(o.file ? 300_000 : 25_000)
   const signal = o.signal ? AbortSignal.any([o.signal, timeout]) : timeout
   return new Promise((resolve, reject) => {
     const mod = url.protocol === 'https:' ? https : http
@@ -129,6 +192,10 @@ function once(url: URL, o: { signal?: AbortSignal }): Promise<Page | { redirect:
           resolve({ url: url.href, status, type: res.headers['content-type'] ?? '', body: Buffer.concat(chunks) })
         res.on('data', (c: Buffer) => {
           if (size + c.length > max) {
+            if (o.file) {
+              res.destroy()
+              return reject(new Error(`It is larger than ${Math.round(max / 1e6)} MB.`))
+            }
             chunks.push(c.subarray(0, max - size))
             finish()
             res.destroy()

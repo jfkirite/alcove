@@ -4,7 +4,9 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
+import { askCloud, readChat } from './cloud.ts'
 import { DATA, enginesDir, modelsDir, settings } from './config.ts'
+import { isCloud } from './providers.ts'
 import { comfyFolder, enginePath, hardware, heldTo, type Hardware } from './system.ts'
 
 export type LocalModel = { id: string; name: string; sizeGb: number; vision: boolean; moe: boolean }
@@ -215,7 +217,9 @@ async function loadModel(id: string, say: (s: string) => void, signal?: AbortSig
   if (child && loadKey === want) return
   const model = listModels().find(m => m.id === id)
   if (!model)
-    throw new Error('No language model is ready. Download one on the Models page, then pick it in the prompt box.')
+    throw new Error(
+      'No language model is picked. Pick one in the prompt box. If the list is empty, get one on the Models page.',
+    )
   await stopModel()
   key = randomBytes(24).toString('hex')
   log = []
@@ -322,11 +326,18 @@ export type ChatMessage = {
   tool_calls?: unknown[]
   tool_call_id?: string
   synthetic?: boolean
+  /** What the service that wrote this wants back with it. Only ever set for that service. */
+  echo?: Record<string, unknown>
 }
 export type Reply = {
   text: string
   thinking: string
-  calls: { id: string; name: string; args: string }[]
+  calls: { id: string; name: string; args: string; extra?: unknown }[]
+  /** The cloud model this came from, and what it wants back with the next message. */
+  from?: string
+  echo?: Record<string, unknown>
+  /** Its reasoning came in the field that has to be sent back too. */
+  reasoned?: boolean
   promptTokens: number
   tokens: number
   perSecond: number
@@ -344,6 +355,7 @@ export function complete(o: {
   onText: (t: string) => void
   onThinking: (t: string) => void
 }): Promise<Reply> {
+  if (isCloud(o.model)) return askCloud(o) // needs nothing of the graphics card, so it neither waits nor unloads
   if (warming && warming.model !== o.model) warming.ctl.abort()
   if (gpu.waiting && !warming) o.say('Waiting for the graphics card to finish another job')
   return gpu.run(async () => {
@@ -370,7 +382,7 @@ export function complete(o: {
       })
       if (!res.ok || !res.body)
         throw new Error(`The model engine answered with an error (${res.status}): ${(await res.text()).slice(0, 600)}`)
-      return await readStream(res.body, o)
+      return await readChat(res, o)
     } finally {
       activity = 'idle'
       rest()
@@ -381,7 +393,7 @@ export function complete(o: {
 let warming: { model: string; ctl: AbortController } | null = null
 /** Loads a model ahead of a message. Real work always goes first, and an unused model leaves again like any other. */
 export function warmUp(model: string): boolean {
-  if (gpu.waiting || !model || settings().externalUrl || (child && loaded === model)) return false
+  if (gpu.waiting || !model || isCloud(model) || settings().externalUrl || (child && loaded === model)) return false
   const mine = (warming = { model, ctl: new AbortController() })
   const load = async () => {
     clearTimeout(idleTimer)
@@ -403,63 +415,6 @@ const THINK = {
   full: {},
   short: { thinking_budget_tokens: 220, reasoning_budget_message: '\n\nThat is enough. Now the answer.\n' },
   off: { chat_template_kwargs: { enable_thinking: false } },
-}
-
-async function readStream(
-  body: ReadableStream<Uint8Array>,
-  o: { onText: (t: string) => void; onThinking: (t: string) => void },
-): Promise<Reply> {
-  const r: Reply = { text: '', thinking: '', calls: [], promptTokens: 0, tokens: 0, perSecond: 0, finish: '' }
-  const dec = new TextDecoder()
-  let buf = ''
-  let first = 0,
-    last = 0,
-    pieces = 0
-  for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
-    buf += dec.decode(chunk, { stream: true })
-    let nl: number
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl).trim()
-      buf = buf.slice(nl + 1)
-      if (!line.startsWith('data:')) continue
-      const data = line.slice(5).trim()
-      if (data === '[DONE]') continue
-      const j = JSON.parse(data)
-      if (j.error) throw new Error(`The model engine reported: ${j.error.message ?? JSON.stringify(j.error)}`)
-      if (j.usage) {
-        r.promptTokens = j.usage.prompt_tokens ?? 0
-        r.tokens = j.usage.completion_tokens ?? 0
-      }
-      if (j.timings?.predicted_per_second) r.perSecond = j.timings.predicted_per_second
-      const c = j.choices?.[0]
-      if (!c) continue
-      if (c.finish_reason) r.finish = c.finish_reason
-      const d = c.delta ?? {}
-      if (d.content || d.reasoning_content || d.tool_calls) {
-        pieces++
-        last = Date.now()
-        first ||= last
-      }
-      if (d.reasoning_content) {
-        r.thinking += d.reasoning_content
-        o.onThinking(d.reasoning_content)
-      }
-      if (d.content) {
-        r.text += d.content
-        o.onText(d.content)
-      }
-      for (const t of d.tool_calls ?? []) {
-        const slot = (r.calls[t.index ?? 0] ??= { id: '', name: '', args: '' })
-        if (t.id) slot.id = t.id
-        if (t.function?.name) slot.name += t.function.name
-        if (t.function?.arguments) slot.args += t.function.arguments
-      }
-    }
-  }
-  r.calls = r.calls.filter(Boolean)
-  r.tokens ||= pieces
-  if (!r.perSecond && last > first) r.perSecond = r.tokens / ((last - first) / 1000)
-  return r
 }
 
 // ComfyUI ---------------------------------------------------------------

@@ -2,9 +2,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './controls.tsx'
 
-type DialogProps = { title: string; wide?: boolean; onClose: () => void; children: ReactNode }
+type DialogProps = { title: string; wide?: boolean; full?: boolean; onClose: () => void; children: ReactNode }
 /** A window over the app. Escape closes it, and focus returns to where it was. */
-export function Dialog({ title, wide, onClose, children }: DialogProps) {
+export function Dialog({ title, wide, full, onClose, children }: DialogProps) {
   const box = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = box.current
@@ -14,7 +14,7 @@ export function Dialog({ title, wide, onClose, children }: DialogProps) {
   return (
     <dialog
       ref={box}
-      className={`dialog ${wide ? 'wide' : ''}`}
+      className={`dialog ${full ? 'full' : wide ? 'wide' : ''}`}
       aria-label={title}
       onCancel={e => {
         e.preventDefault()

@@ -30,7 +30,7 @@ function place(list: HTMLElement, control: HTMLElement, wide: boolean) {
   const above = box.top - gap - edge
   const down = list.offsetHeight <= below || below >= above
   list.style.maxHeight = `${Math.min(420, down ? below : above)}px`
-  const left = wide ? box.right - list.offsetWidth : box.left
+  const left = wide && !control.matches('.field') ? box.right - list.offsetWidth : box.left
   list.style.left = `${Math.max(edge, Math.min(left, innerWidth - list.offsetWidth - edge))}px`
   list.style.top = `${down ? box.bottom + gap : box.top - gap - list.offsetHeight}px`
 }

@@ -2,12 +2,13 @@
 import { spawn } from 'node:child_process'
 import { settings } from './config.ts'
 import type { Part } from './db.ts'
+import { visible } from './visible.ts'
 
 export function notifyApproval(
   part: Extract<Part, { type: 'tool' }>,
   answer: (d: 'yes' | 'no') => void,
 ): { close: () => void } {
-  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(0, 300)
+  const esc = (s: string) => visible(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(0, 300)
   const body = [
     ...(part.about ?? []).map(a => `${a.label}: ${a.value}`),
     ...Object.entries(part.args)

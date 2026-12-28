@@ -296,6 +296,14 @@ export function heldTo(gb: number): string[] {
   canHold ??= !!run && spawnSync(run, [...limit, '/usr/bin/true'], { timeout: 8000 }).status === 0
   return canHold ? [run, ...limit] : []
 }
+let canPart: boolean | undefined
+/** Runs a program apart from this app, so it shares none of its limits and does not end with it. */
+export function ownScope(): string[] {
+  const run = which('systemd-run')
+  const apart = ['--user', '--scope', '--quiet', '--collect', '--']
+  canPart ??= !!run && spawnSync(run, [...apart, '/usr/bin/true'], { timeout: 8000 }).status === 0
+  return canPart ? [run, ...apart] : []
+}
 export function launcher(): string[] {
   const s = sandboxState()
   if (!s.ok) throw new Error(s.reason)

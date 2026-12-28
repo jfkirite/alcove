@@ -542,7 +542,8 @@ async function cancel(url: string, id: string) {
 }
 
 export function mediaFile(name: string): string {
-  if (!/^[\w-]+\.(png|jpe?g|webp|mp4|webm)$/i.test(name)) throw new Error('Unknown media file.')
+  if (!/^[\w-]+\.(png|jpe?g|webp|gif|mp4|webm|mp3|wav|ogg|flac|m4a|aac|weba|glb)$/i.test(name))
+    throw new Error('Unknown media file.')
   const f = path.join(MEDIA, name)
   if (!fs.existsSync(f)) throw new Error('That media file no longer exists.')
   return f
@@ -556,3 +557,73 @@ export function saveImage(dataUrl: string): string {
 }
 export const imageDataUrl = (name: string) =>
   `data:image/${/\.jpe?g$/i.test(name) ? 'jpeg' : path.extname(name).slice(1)};base64,${fs.readFileSync(mediaFile(name)).toString('base64')}`
+/** The files a model can look at. */
+export const isPicture = (name: string) => /\.(png|jpe?g|webp|gif)$/i.test(name)
+
+/** The largest file taken from a connected service, in bytes. */
+export const LARGEST_FILE = 200e6
+/** Stores a finished file from a connected service and returns its new name. What the service calls it is not trusted: the bytes decide. */
+export function saveFile(data: Buffer, type: string): string {
+  if (data.length > LARGEST_FILE) throw new Error('This file is larger than 200 MB, so it was not kept.')
+  const ending = endingOf(data)
+  if (!ending) {
+    const said = /^[\w.+-]+\/[\w.+-]{1,60}/.exec(type)?.[0]
+    throw new Error(
+      `This file was not kept${said ? `. It came as ${said}` : ''}, but only pictures (PNG, JPEG, WebP, GIF), sound (MP3, WAV, OGG, FLAC, M4A, AAC, WebM), video (MP4, WebM) and 3D models (GLB) can be shown.`,
+    )
+  }
+  const name = randomUUID() + ending
+  fs.writeFileSync(path.join(MEDIA, name), data)
+  return name
+}
+/** The ending that fits what is inside a file, or nothing when it is of no known kind. */
+function endingOf(d: Buffer): string {
+  const text = (from: number, to: number) => d.toString('latin1', from, to)
+  if (text(0, 8) === '\x89PNG\r\n\x1a\n') return '.png'
+  if (text(0, 3) === '\xff\xd8\xff') return '.jpg'
+  if (/^GIF8[79]a/.test(text(0, 6))) return '.gif'
+  if (text(0, 4) === 'RIFF') return { WEBP: '.webp', WAVE: '.wav' }[text(8, 12)] ?? ''
+  if (text(0, 4) === 'fLaC') return '.flac'
+  if (text(0, 4) === 'OggS') {
+    const first = 27 + d[26]
+    return /^(\x01vorbis|OpusHead|\x7fFLAC)/.test(text(first, first + 8)) ? '.ogg' : ''
+  }
+  if (text(0, 4) === 'glTF')
+    return d.length >= 20 && d.readUInt32LE(4) === 2 && d.readUInt32LE(8) <= d.length ? '.glb' : ''
+  if (text(0, 4) === '\x1aE\xdf\xa3' && text(0, 64).includes('webm')) {
+    // The list of tracks comes before the first piece of sound or film.
+    const film = d.indexOf(Buffer.from([0x1f, 0x43, 0xb6, 0x75]))
+    const tracks = film < 0 ? d : d.subarray(0, film)
+    if (['V_VP8', 'V_VP9', 'V_AV1'].some(c => tracks.includes(c))) return '.webm'
+    return ['A_OPUS', 'A_VORBIS'].some(c => tracks.includes(c)) ? '.weba' : ''
+  }
+  if (text(4, 8) === 'ftyp' && text(8, 12) !== 'qt  ') {
+    const tracks = inside(d, ['moov', 'trak', 'mdia', 'hdlr']).map(at => text(at + 8, at + 12))
+    return tracks.includes('vide') ? '.mp4' : tracks.includes('soun') ? '.m4a' : ''
+  }
+  if (text(0, 3) === 'ID3') return '.mp3'
+  // Bare sound frames have no name in them, only a pattern and a few numbers that must make sense.
+  if (d.length > 4 && d[0] === 0xff) {
+    const rate = (d[2] >> 2) & 3
+    if ((d[1] & 0xe6) === 0xe2 && ((d[1] >> 3) & 3) !== 1 && d[2] >> 4 > 0 && d[2] >> 4 < 15 && rate < 3) return '.mp3'
+    if ((d[1] & 0xf6) === 0xf0 && ((d[2] >> 2) & 15) < 13) return '.aac'
+  }
+  return ''
+}
+/** Where the boxes at this path start in an MP4 file, which is made of boxes within boxes. */
+function inside(d: Buffer, [name, ...rest]: string[], from = 0, to = d.length): number[] {
+  const out: number[] = []
+  for (let n = 0; n < 10_000 && from + 8 <= to; n++) {
+    let size = d.readUInt32BE(from),
+      head = 8
+    if (size === 1 && from + 16 <= to) {
+      size = Number(d.readBigUInt64BE(from + 8))
+      head = 16
+    } else if (size === 0) size = to - from
+    if (size < head || from + size > to) break
+    if (d.toString('latin1', from + 4, from + 8) === name)
+      out.push(...(rest.length ? inside(d, rest, from + head, from + size) : [from + head]))
+    from += size
+  }
+  return out
+}

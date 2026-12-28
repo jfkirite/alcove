@@ -1,7 +1,7 @@
 // The whole window: sidebar, page or chat, and the files panel.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, MODES, type Chat, type Part, type Project, type State, type ToolPart } from './api.ts'
-import { loadChoice, modelInUse, saveChoice, sizeOf, type Choice } from './choice.ts'
+import { agentInUse, loadChoice, modelInUse, saveChoice, sentTo, sizeOf, type Choice } from './choice.ts'
 import { Arch } from './components/Arch.tsx'
 import { Button, IconButton } from './components/controls.tsx'
 import { ask, Questions } from './components/Dialog.tsx'
@@ -138,7 +138,7 @@ export function App() {
   const warm = () => {
     if (choice.mode === 'image' || choice.mode === 'video') return
     const model = modelInUse(state, choice, draft.images.length > 0)?.id
-    api('warm', { mode: choice.mode, model, harness: choice.harness }).catch(() => {})
+    api('warm', { mode: choice.mode, model, harness: agentInUse(state, choice).id }).catch(() => {})
   }
   const send = async () => {
     const sent = draft
@@ -151,6 +151,7 @@ export function App() {
         ...choice,
         ...sent,
         model,
+        harness: agentInUse(state, choice).id,
         chatId: chat.chatId || undefined,
         projectId: activeProject,
         size: sizeOf(choice),
@@ -221,14 +222,21 @@ export function App() {
     />
   )
   const home = () => {
-    let lead: ReactNode = 'Everything runs on this computer. What are we making?'
+    const model = modelInUse(state, choice)
+    const works = choice.mode !== 'image' && choice.mode !== 'video' // pictures and videos are always made here
+    const agent = agentInUse(state, choice)
+    const cloudAgent = works && agent.cloud
+    const leaves = cloudAgent || (works && sentTo(model))
+    let lead: ReactNode = leaves ? 'What are we making?' : 'Everything runs on this computer. What are we making?'
     if (project) {
       lead = (
         <>
           Code and Agent work directly in <b>{project.folder}</b>
         </>
       )
-    } else if (!state.models.length) {
+    } else if (!state.models.length && !model && works && agent.id === 'alcove' && state.cloud.length) {
+      lead = 'Press "Pick a model" in the box below to choose the model you added.'
+    } else if (!state.models.length && !model && !cloudAgent) {
       lead = (
         <>
           First,{' '}

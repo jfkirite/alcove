@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net'
 import { guardedGet, isPublicAddress, pageText, startProxies, htmlToText } from '../server/net.ts'
 import { runCommand } from '../server/sandbox.ts'
 import { describeWrite, listInside, openInside, readInside, writeInside } from '../server/files.ts'
+import { visible } from '../server/visible.ts'
 
 const [ws, px, out] = ['ws', 'px', 'out'].map(n => fs.mkdtempSync(path.join(os.tmpdir(), `alcove-${n}-`)))
 let proxies: Awaited<ReturnType<typeof startProxies>>
@@ -166,4 +167,28 @@ test('file paths cannot leave the workspace', async () => {
     assert.throws(() => openInside(ws, p), Error, p)
   }
   assert.ok(!listInside(ws).some(f => f.path.startsWith('evil')))
+})
+
+test('attack: characters that hide or turn text around are shown as marks', () => {
+  assert.equal(visible('report\u202efdp.sh'), 'report[U+202E]fdp.sh')
+  assert.equal(visible('\u2066a\u2069\u061c'), '[U+2066]a[U+2069][U+061C]')
+  assert.equal(visible('a\u200bb\u200dc\ufeffd\u00ade\u{e0041}'), 'a[U+200B]b[U+200D]c[U+FEFF]d[U+00AD]e[U+E0041]')
+  assert.equal(visible('\x1b[2Kls\x00'), '[U+001B][2Kls[U+0000]')
+  // Ordinary text of any language, line ends and emoji stay as they are.
+  for (const same of [
+    'a\r\n\tb',
+    'é ü 한국어 हिन्दी עברית العربية',
+    '❤️ 👩🏽‍💻 👨‍👩‍👧 ✔\ufe0e',
+    '1\ufe0f\u20e3 Install, #\ufe0f\u20e3',
+    '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', // Persian: I want
+    '\u0d28\u0d4d\u200d', // the end of many words in Malayalam
+    '\u0dc1\u0dca\u200d\u0dbb\u0dd3', // Sinhala: Sri
+  ])
+    assert.equal(visible(same), same)
+  // The same characters where they have no use.
+  assert.equal(visible('1\ufe0f.sh x\u200c'), '1[U+FE0F].sh x[U+200C]')
+  assert.equal(visible('\u0645\u200c\u200c\u0645'), '\u0645\u200c[U+200C]\u0645')
+  const t0 = performance.now()
+  visible(`\u0915${'\u094d'.repeat(300_000)}${'\u200d\ufe0f'.repeat(300_000)}`)
+  assert.ok(performance.now() - t0 < 2000, 'and long texts are quick')
 })

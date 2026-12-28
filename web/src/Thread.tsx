@@ -1,14 +1,18 @@
 // The messages of a chat, with every step an agent takes.
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
+import { visible } from '../../server/visible.ts'
 import { about, api, type Message, type Part, type ToolPart } from './api.ts'
-import { Button } from './components/controls.tsx'
+import { Button, CopyButton } from './components/controls.tsx'
 import { Icon } from './components/Icon.tsx'
 import { Markdown } from './components/Markdown.tsx'
+import { ModelView } from './components/ModelView.tsx'
+import { Sound } from './components/Sound.tsx'
 
 /** What each tool is called on screen, and the one detail worth showing beside it. */
 const TOOLS: Record<string, [name: string, detail?: string]> = {
   web_search: ['Search the web', 'query'],
   web_fetch: ['Read page', 'url'],
+  open_app: ['Open app', 'name'],
   browser_open: ['Open in browser', 'url'],
   browser_read: ['Read browser page'],
   browser_look: ['Look at browser page'],
@@ -33,7 +37,9 @@ const TOOLS: Record<string, [name: string, detail?: string]> = {
   desktop_key: ['Press keys', 'keys'],
   desktop_scroll: ['Scroll your screen'],
 }
-const nameOf = (tool: string) => TOOLS[tool]?.[0] ?? tool.replace(/__/g, ': ').replace(/_/g, ' ')
+// The steps of other agents are named in whole phrases, such as a command or a file, which stay as they are.
+const nameOf = (tool: string) =>
+  TOOLS[tool]?.[0] ?? visible(/\s/.test(tool) ? tool : tool.replace(/__/g, ': ').replace(/_/g, ' '))
 const STATES: Record<ToolPart['state'], string> = {
   waiting: 'Waiting for you',
   running: 'Running',
@@ -42,7 +48,14 @@ const STATES: Record<ToolPart['state'], string> = {
   declined: 'Declined',
 }
 const time = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`)
-const isVideo = (file: string) => /\.(mp4|webm)$/.test(file)
+const kindOf = (file: string) =>
+  /\.(mp4|webm)$/.test(file)
+    ? 'video'
+    : /\.(mp3|wav|ogg|flac|m4a|aac|weba)$/.test(file)
+      ? 'sound'
+      : /\.glb$/.test(file)
+        ? 'model'
+        : 'picture'
 /** A file name people recognise, from the words that made it, such as "a-red-kite-over-green-hills.png". */
 function fileName(prompt: unknown, file: string) {
   const words = String(prompt ?? '')
@@ -54,15 +67,28 @@ function fileName(prompt: unknown, file: string) {
 type MediaProps = { file: string; prompt?: unknown; onAnimate?: (file: string) => void }
 function Media({ file, prompt, onAnimate }: MediaProps) {
   const src = `/media/${file}`
+  const kind = kindOf(file)
+  const download = (
+    <a className="button" href={src} download={fileName(prompt, file)}>
+      <Icon name="download" size={16} />
+      Download
+    </a>
+  )
+  if (kind === 'model') {
+    return (
+      <figure className="media">
+        <ModelView src={src}>{download}</ModelView>
+      </figure>
+    )
+  }
   return (
     <figure className="media">
-      {isVideo(file) ? <video src={src} controls loop playsInline /> : <img src={src} alt="Generated result" />}
+      {kind === 'video' && <video src={src} controls loop playsInline />}
+      {kind === 'sound' && <Sound src={src} />}
+      {kind === 'picture' && <img src={src} alt="Generated result" />}
       <figcaption>
-        <a className="button" href={src} download={fileName(prompt, file)}>
-          <Icon name="download" size={16} />
-          Download
-        </a>
-        {onAnimate && !isVideo(file) && (
+        {download}
+        {onAnimate && kind === 'picture' && (
           <Button look="ghost" icon="play" onClick={() => onAnimate(file)}>
             Animate this
           </Button>
@@ -72,14 +98,15 @@ function Media({ file, prompt, onAnimate }: MediaProps) {
   )
 }
 
+const textOf = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
 function Facts({ rows, strong }: { rows: [string, unknown][]; strong?: boolean }) {
   if (!rows.length) return null
   return (
     <dl className={`facts ${strong ? 'strong' : ''}`}>
-      {rows.map(([k, v]) => (
-        <div key={k}>
-          <dt>{k.replace(/_/g, ' ')}</dt>
-          <dd>{typeof v === 'string' ? v : JSON.stringify(v)}</dd>
+      {rows.map(([k, v], i) => (
+        <div key={i}>
+          <dt>{visible(k.replace(/_/g, ' '))}</dt>
+          <dd>{visible(textOf(v))}</dd>
         </div>
       ))}
     </dl>
@@ -88,7 +115,7 @@ function Facts({ rows, strong }: { rows: [string, unknown][]; strong?: boolean }
 
 /** The command or file text of a step, which reads better on its own than in a list. */
 const bodyOf = (p: ToolPart) =>
-  p.name === 'run_command' ? String(p.args.command ?? '') : p.name === 'write_file' ? String(p.args.content ?? '') : ''
+  visible(String((p.name === 'run_command' ? p.args.command : p.name === 'write_file' ? p.args.content : '') ?? ''))
 
 type StepProps = { part: ToolPart; runId?: string; open: boolean; onAnimate: (file: string) => void }
 function Step({ part: p, runId, open: openAtFirst, onAnimate }: StepProps) {
@@ -97,6 +124,8 @@ function Step({ part: p, runId, open: openAtFirst, onAnimate }: StepProps) {
 
   const asking = p.state === 'waiting' && !!runId
   const made = p.name.startsWith('generate_')
+  // What a connected service made is a result too. Pictures the app takes for itself stay inside the step.
+  const shown = open || made || p.name.includes('__')
   const detail = p.args[TOOLS[p.name]?.[1] ?? '']
   const body = bodyOf(p)
   return (
@@ -104,7 +133,7 @@ function Step({ part: p, runId, open: openAtFirst, onAnimate }: StepProps) {
       <button type="button" className="tool-head" aria-expanded={open || asking} onClick={() => setOpen(!open)}>
         <i className={`dot ${p.state === 'running' ? 'live' : ''}`} />
         <b>{nameOf(p.name)}</b>
-        <span className="truncate">{detail === undefined || asking ? '' : String(detail)}</span>
+        <span className="truncate">{detail === undefined || asking ? '' : visible(String(detail))}</span>
         <span className="tool-state">{p.progress ?? (p.state === 'done' && p.ms ? time(p.ms) : STATES[p.state])}</span>
       </button>
       {asking && <Question part={p} runId={runId} />}
@@ -136,10 +165,10 @@ function Step({ part: p, runId, open: openAtFirst, onAnimate }: StepProps) {
           <p className="error">{p.result}</p>
         </div>
       )}
-      {(made || open) && !!p.media?.length && (
+      {shown && !!p.media?.length && (
         <div className="tool-body">
           {p.media.map(f => (
-            <Media key={f} file={f} prompt={p.args.prompt} onAnimate={made ? onAnimate : undefined} />
+            <Media key={f} file={f} prompt={p.args.prompt ?? p.args.text} onAnimate={made ? onAnimate : undefined} />
           ))}
         </div>
       )}
@@ -169,7 +198,7 @@ function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
   if (p.needs === 'handover') {
     return (
       <div className="tool-body">
-        <p>{String(p.args.request ?? 'The agent needs you to do something.')}</p>
+        <p>{visible(String(p.args.request ?? 'The agent needs you to do something.'))}</p>
         <p className="note">Do it yourself in the open window. The agent waits and never sees what you type here.</p>
         <div className="tool-actions">
           <Button look="solid" disabled={!ready} onClick={() => answer('yes')}>
@@ -186,12 +215,12 @@ function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
 
   const about = p.about ?? []
   // What the app worked out itself replaces the model's own words for the same thing.
-  // It knows nothing about the tools of connected programs, so all they are given is shown.
-  const own = about.length > 0 && !p.name.includes('__')
-  const covered = own ? ['reason', 'path', 'control', 'element'] : ['reason']
+  const covered = about.length ? ['reason', 'path', 'control', 'element'] : ['reason']
+  if (p.name === 'open_app') covered.push('name')
   const rest = Object.entries(p.args).filter(([k]) => !covered.includes(k))
   const body = bodyOf(p)
-  const onceOnly = p.name.startsWith('desktop_') || p.name === 'start_hermes'
+  const texts = [p.name, ...Object.entries(p.args).flat(), ...about.flatMap(a => [a.label, a.value])].map(textOf)
+  const onceOnly = p.once || p.name.startsWith('desktop_') || p.name === 'start_hermes'
   return (
     <div className="tool-body">
       <Facts strong rows={about.map(a => [a.label, a.value])} />
@@ -199,7 +228,12 @@ function Question({ part: p, runId }: { part: ToolPart; runId: string }) {
         <img key={f} src={`/media/${f}`} alt="The part of your screen this step would use" />
       ))}
       {body ? <pre>{body}</pre> : <Facts rows={rest} />}
-      {!!p.args.reason && <p className="note">The agent's reason: {String(p.args.reason)}</p>}
+      {!!p.args.reason && <p className="note">The agent's reason: {visible(String(p.args.reason))}</p>}
+      {texts.some(t => visible(t) !== t) && (
+        <p className="note">
+          Marks such as [U+202E] stand for hidden characters. They can make a name or a command look like another one.
+        </p>
+      )}
       <div className="tool-actions">
         <Button look="solid" disabled={!ready} onClick={() => answer('yes')}>
           Allow
@@ -236,7 +270,7 @@ function Thinking({ part, live, open: openAtFirst }: { part: Words; live: boolea
 }
 
 /** Notes that matter even when details are hidden. */
-const ALWAYS_SHOWN = /stopped|declined|cut off|cloud|usage|memory is short/i
+const ALWAYS_SHOWN = /stopped|declined|cut off|left out|cloud|usage|memory is short|can't use tools/i
 
 type ReplyProps = { parts: Part[]; runId?: string; details: boolean; onAnimate: (file: string) => void }
 function Reply({ parts, runId, details, onAnimate }: ReplyProps) {
@@ -256,9 +290,17 @@ function Reply({ parts, runId, details, onAnimate }: ReplyProps) {
         )
       case 'error':
         return (
-          <p key={i} className="error" role="alert">
-            {p.text}
-          </p>
+          <Fragment key={i}>
+            <p className="error" role="alert">
+              {p.text}
+            </p>
+            {p.command && (
+              <div className="bar">
+                <pre className="command stretch">{p.command}</pre>
+                <CopyButton text={p.command} />
+              </div>
+            )}
+          </Fragment>
         )
       case 'image':
         return <Media key={i} file={p.file} />

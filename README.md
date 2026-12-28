@@ -14,7 +14,7 @@ This is an early version, so you may find mistakes in it.
 
 ### 💬 Chat
 
-Click **Chat** and ask anything. Get ideas, explanations, or help with writing. You can also add a picture and ask what is in it.
+Click **Chat** and ask anything. Get ideas, explanations, or help with writing. You can also add a picture and ask what is in it, or say "Open Steam" to start a program. Alcove asks you before it opens anything.
 
 ![A chat with Alcove](docs/chat.png)
 
@@ -50,6 +50,18 @@ Click **Code** and say what you need, such as a small web page. You can try it r
 Click **Agent** for a bigger job with many steps, such as "Compare three note apps and save a summary". An agent is an AI that doesn't only answer, but also does things. Before it changes anything in a folder you opened, it asks you first.
 
 ![Alcove asks before it does something. You can allow it or say no](docs/ask.png)
+
+### 🔌 Connect other apps
+
+Alcove also works together with other apps. Open **Connections** or **Models** and add what you need:
+
+- **Other AIs,** such as ChatGPT, Claude or Gemini. You need a key from that company. A key is like a password, and using it usually costs money.
+- **Other apps,** such as Meshy for 3D models or ElevenLabs for voices. You can play sound and turn 3D models around right in the chat.
+- **Other agents** on your computer, such as Codex or Claude Code.
+
+![The Connections page, where you add other apps](docs/connections.png)
+
+You don't need any of this. If you use it, your chat goes to that company, and Alcove tells you so. This part is new, and we have not tested it with real accounts yet. [Tell us how it goes](https://github.com/jfkirite/alcove/issues).
 
 ## How do I install it?
 
@@ -101,6 +113,9 @@ You use it in the same way. The difference is that it runs on your own computer,
 
 **Is it private?**
 Your chats, pictures and videos stay on your computer. Two things can go out, and only if you use them: your search words when Alcove searches the web, and your chat when you connect Alcove to another company's AI.
+
+**Can I use ChatGPT, Claude or Gemini in Alcove?**
+Yes, if you have a key from that company. Open **Models** and look for **Models from other services**. A normal ChatGPT, Claude or Gemini plan does not include such a key. You make it on the company's website, and you usually pay for what you use.
 
 **Do I need the internet?**
 Yes, to install it and when it searches the web. The rest works without it.
