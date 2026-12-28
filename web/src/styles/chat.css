@@ -129,9 +129,15 @@
 .prompt-tools {
   flex-wrap: wrap;
 }
+.prompt-tools .pill-group {
+  display: contents; /* each choice flows on its own, so narrow windows need fewer rows */
+}
 .prompt-end {
   flex: 0 1 auto;
   margin-left: auto;
+}
+.prompt-bar.short .prompt-end {
+  flex: none;
 }
 .prompt-end .select {
   flex: 0 1 auto;
@@ -382,6 +388,22 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.tool-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 0 16px 14px;
+  color: var(--soft);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.tool-progress progress {
+  flex: 1 1 160px;
+  min-width: 120px;
+  margin-top: 0;
 }
 
 /* Written replies ----------------------------------------------------------- */

@@ -131,8 +131,39 @@ test('a dropdown works from the keyboard and closes when it should', { skip }, a
   await page.getByRole('option', { name: '2 seconds' }).click()
   assert.equal(await length.innerText(), '2 seconds')
   await length.click()
-  await page.getByRole('heading', { level: 1 }).click()
+  await page.mouse.click(1200, 700)
   assert.equal(await page.getByRole('listbox').count(), 0, 'a click elsewhere closes it')
+})
+test('picture size, photo look and longer videos reach the server', { skip }, async () => {
+  let sent: { width: number; height: number; seconds?: number; photo: boolean } | undefined
+  await page.route('**/api/send', r => {
+    sent = r.request().postDataJSON().size
+    return r.fulfill({ status: 400, json: { error: 'Not now.' } })
+  })
+  const go = async () => {
+    sent = undefined
+    await page.getByLabel('Message').fill('x')
+    await page.keyboard.press('Enter')
+    assert.ok(await until(async () => !!sent))
+    await button('Dismiss').click()
+    return sent
+  }
+  await mode('Image')
+  await page.getByRole('radio', { name: '1920 x 1080' }).click()
+  assert.deepEqual(await go(), { width: 1920, height: 1080, photo: true })
+  await button('Photo look').click()
+  assert.deepEqual(await go(), { width: 1920, height: 1080, photo: false })
+  await button('Photo look').click()
+  await mode('Video')
+  assert.equal(await page.getByRole('radio', { name: 'Wide' }).getAttribute('aria-checked'), 'true')
+  await page.getByRole('combobox', { name: 'Length' }).click()
+  await page.getByRole('option', { name: /^10 seconds/ }).click()
+  assert.deepEqual(await go(), { width: 832, height: 480, photo: true, seconds: 10 })
+  await button('Best quality').click()
+  assert.deepEqual(await go(), { width: 1920, height: 1080, photo: true, best: true, seconds: 5 })
+  await button('Best quality').click()
+  await page.unroute('**/api/send')
+  await page.getByLabel('Message').fill('')
 })
 test('arrow keys move between the kinds of work', { skip }, async () => {
   await mode('Chat')
@@ -155,6 +186,23 @@ test('chat and code each keep their own model', { skip }, async () => {
   assert.match(await model.innerText(), /Large/)
   await model.click()
   await page.getByRole('option', { name: /^Automatic/ }).click()
+})
+test('the model gets ready at the first letter, once', { skip }, async () => {
+  const asked: unknown[] = []
+  await page.route('**/api/warm', r => {
+    asked.push(r.request().postDataJSON().mode)
+    return r.fulfill({ json: { started: true } })
+  })
+  await mode('Code')
+  await page.getByLabel('Message').focus()
+  await page.keyboard.type('hello')
+  await page.getByLabel('Message').fill('')
+  await mode('Image')
+  await page.getByLabel('Message').focus()
+  await page.keyboard.type('kite')
+  await page.getByLabel('Message').fill('')
+  assert.deepEqual(asked, ['code'], 'pictures are made by another program')
+  await page.unroute('**/api/warm')
 })
 test('a message is sent, answered and listed', { skip }, async () => {
   await mode('Chat')
@@ -249,6 +297,40 @@ test('a message that can not be sent goes back in the box', { skip }, async () =
   await page.getByLabel('Message').fill('')
 })
 
+test('a video that is being made shows how far it is and how long it takes', { skip }, async () => {
+  const part = { type: 'tool', id: 'v', name: 'generate_video', args: { prompt: 'Boats' }, state: 'running' }
+  const parts = [{ ...part, progress: 'Clip 1 of 2: Step 3 of 14', share: 0.34, left: 545, rough: true }]
+  const message = (id: string, role: string, p: object[]) => ({ id, chatId: 'c', role, parts: p, created: 1 })
+  const chat = { id: 'c', title: 'Boats', mode: 'video', created: 1, updated: 1, projectId: '' }
+  const messages = [message('1', 'user', [{ type: 'text', text: 'Boats' }]), message('2', 'assistant', parts)]
+  await page.route('**/api/send', r => r.fulfill({ json: { chatId: 'c', runId: 'r' } }))
+  await page.route('**/api/chats/c', r => r.fulfill({ json: { chat, messages, runId: 'r' } }))
+  await page.route('**/api/runs/r/events', r =>
+    r.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ t: 'all', parts })}\n\n` }),
+  )
+  await page.route('**/api/estimate', r => r.fulfill({ json: { seconds: 660, rough: false } }))
+  await button('New chat').click()
+  await mode('Video')
+  await page.getByText('About 11 minutes on this computer.').waitFor()
+  await page.getByLabel('Message').fill('Boats')
+  await page.keyboard.press('Enter')
+  await page.getByText('About 9 minutes left').waitFor()
+  await page.getByText('34%').waitFor()
+  await page.getByText(/First time on this computer/).waitFor()
+  const problems: string[] = []
+  for (const [width, height] of [
+    [400, 760],
+    [1280, 820],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.waitForTimeout(150)
+    problems.push(...(await page.evaluate(inspect)))
+    if (process.env.ALCOVE_SHOTS) await page.screenshot({ path: `${process.env.ALCOVE_SHOTS}/bar-${width}.png` })
+  }
+  assert.deepEqual(problems, [])
+  await button('New chat').click()
+  for (const u of ['send', 'chats/c', 'runs/r/events', 'estimate']) await page.unroute(`**/api/${u}`)
+})
 test('files attached one right after the other are all kept', { skip }, async () => {
   const file = (n: string) => ({ name: `${n}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`inside ${n}`) })
   const pick = page.locator('input[type=file]')
@@ -256,6 +338,102 @@ test('files attached one right after the other are all kept', { skip }, async ()
   const text = () => page.getByLabel('Message').inputValue()
   assert.ok(await until(async () => /inside one/.test(await text()) && /inside two/.test(await text())))
   await page.getByLabel('Message').fill('')
+})
+
+test('the first start leads through every step', { skip }, async () => {
+  const set = (body: object) => page.request.post(`${BASE}/api/settings`, { headers: { 'x-alcove': '1' }, data: body })
+  const sent: Record<string, unknown> = {}
+  let phase = 'new'
+  await page.route('**/api/setup', async r => {
+    const j = await (await r.fetch()).json()
+    j.place = { folder: '/home/sam/.local/share/alcove', usual: '/home/sam/.local/share/alcove' }
+    Object.assign(j.place, { freeGb: phase === 'full' ? 12 : 275, usualFreeGb: 275, fixed: false })
+    j.shortcuts = { can: true, menu: true, oneFile: true }
+    for (const f of j.features) f.why = ''
+    const check = (id: string) => j.checks.find((c: { id: string }) => c.id === id)
+    const libgomp = { ok: false, reason: 'No libgomp.so.1.', command: 'sudo apt install libgomp1', ask: true }
+    Object.assign(check('engine'), phase === 'bare' ? libgomp : { ok: true, command: '' })
+    Object.assign(check('sandbox'), {
+      ok: false,
+      reason: 'Bubblewrap is missing.',
+      command: 'sudo apt install bubblewrap',
+      ask: true,
+    })
+    for (const x of [...j.parts, ...j.models]) Object.assign(x, { ready: phase === 'ready', job: null })
+    if (phase === 'going') j.parts[0].job = { state: 'working', step: 'Downloading', done: 2e8, size: 6e8 }
+    return r.fulfill({ json: j })
+  })
+  for (const what of ['features', 'try', 'shortcuts', 'place', 'system'])
+    await page.route(`**/api/setup/${what}`, r => {
+      sent[what] = r.request().postDataJSON()
+      if (what === 'features') phase = 'going'
+      return r.fulfill({ json: what === 'try' ? { text: 'Welcome home.', ms: 1200 } : { ok: true } })
+    })
+  const problems: string[] = []
+  const look = async (where: string) => {
+    for (const [width, height] of [
+      [1280, 820],
+      [400, 760],
+    ]) {
+      await page.setViewportSize({ width, height })
+      await page.waitForTimeout(150)
+      problems.push(...(await page.evaluate(inspect)).map(p => `${where} at ${width}: ${p}`))
+    }
+  }
+  await set({ setupDone: false })
+  phase = 'full'
+  await page.reload()
+  await page.getByRole('heading', { name: 'Welcome to Alcove' }).waitFor()
+  await look('welcome')
+  await button('Next').click()
+  await look('place')
+  await button('Next').click()
+  const get = button(/^Download/)
+  assert.equal(await get.isDisabled(), true, 'a full drive is noticed before anything is downloaded')
+  await look('no room')
+  phase = 'bare'
+  await page.reload()
+  await button('Next').click()
+  await button('Next').click()
+  await page.getByText('The model engine needs one more program.').waitFor()
+  assert.equal(await get.isDisabled(), true, 'nothing is downloaded for an engine that could not start')
+  await look('engine needs a library')
+  phase = 'new'
+  await page.reload()
+  await button('Next').click()
+  await button('Next').click()
+  await page.getByRole('checkbox', { name: /^Images/ }).click()
+  assert.equal(await page.getByText('sudo apt install bubblewrap').count(), 0, 'only coding needs it')
+  await page.getByRole('checkbox', { name: /^Coding/ }).click()
+  await page.getByText('Do it yourself instead').click()
+  await page.getByText('sudo apt install bubblewrap').waitFor()
+  await button('Install it for me').click()
+  assert.ok(await until(async () => !!sent.system))
+  assert.deepEqual(sent.system, { id: 'sandbox' }, 'only the name is sent, never a command')
+  await look('coding needs a program')
+  await page.getByRole('checkbox', { name: /^Coding/ }).click()
+  await look('features')
+  await get.click()
+  await page.getByRole('heading', { name: 'Downloading' }).waitFor()
+  assert.deepEqual(sent.features, { features: ['chat', 'image'] })
+  await look('downloading')
+  await set({ features: 'chat' })
+  phase = 'ready'
+  await page.reload()
+  await page.getByText('Welcome home.').waitFor()
+  assert.deepEqual(sent.try, { what: 'chat' }, 'after a restart it goes on where it was')
+  await look('tried')
+  await button('Next').click()
+  await look('finish')
+  await page.getByRole('switch', { name: 'Shortcut on the desktop' }).click()
+  await button('Open Alcove').click()
+  await page.getByLabel('Message').waitFor()
+  assert.deepEqual(sent.shortcuts, { desktop: false, menu: true })
+  assert.equal((await settings()).setupDone, true)
+  await set({ features: '' })
+  await page.unrouteAll()
+  await page.setViewportSize({ width: 1280, height: 820 })
+  assert.deepEqual(problems, [])
 })
 
 for (const [width, height, theme] of [

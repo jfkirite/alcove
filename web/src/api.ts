@@ -95,6 +95,9 @@ export const gb = (n: number) =>
       : n >= 1000
         ? `${Math.round(n / 1000)} KB`
         : `${n} bytes`
+/** A length of time in the words people use: "About 9 minutes". */
+export const about = (seconds: number) =>
+  seconds < 50 ? 'Less than a minute' : seconds < 90 ? 'About a minute' : `About ${Math.round(seconds / 60)} minutes`
 /** "Swift-Qwen4-35B-A3B-Uncensored-Heretic-GSQ-RCO-IQ3_XXS" reads as "Swift Qwen4 35B" in tight places. */
 export const shortName = (n: string) =>
   n

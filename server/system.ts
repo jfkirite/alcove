@@ -3,7 +3,7 @@ import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { ENGINES, HARNESS, settings } from './config.ts'
+import { enginesDir, harnessDir, settings } from './config.ts'
 
 const PATHS = [...(process.env.PATH ?? '').split(':'), '/usr/bin', '/usr/local/bin', '/bin']
 export const which = (c: string) =>
@@ -99,8 +99,8 @@ export function bestVariant(h: Hardware): Variant {
 export function enginePath(): string {
   if (settings().llamaServer) return settings().llamaServer
   try {
-    const dir = fs.readFileSync(path.join(ENGINES, 'llama-current'), 'utf8').trim()
-    const bin = path.join(ENGINES, dir, 'llama-server')
+    const dir = fs.readFileSync(path.join(enginesDir(), 'llama-current'), 'utf8').trim()
+    const bin = path.join(enginesDir(), dir, 'llama-server')
     if (/^[\w.-]+$/.test(dir) && fs.existsSync(bin)) return bin
   } catch {
     /* Setup has not installed one */
@@ -109,12 +109,12 @@ export function enginePath(): string {
 }
 export const hasEngine = () =>
   !!settings().externalUrl || (path.isAbsolute(enginePath()) ? fs.existsSync(enginePath()) : !!which(enginePath()))
-export const hermesReady = () => fs.existsSync(path.join(HARNESS, 'hermes/venv/bin/hermes'))
+export const hermesReady = () => fs.existsSync(path.join(harnessDir(), 'hermes/venv/bin/hermes'))
 export const claudePath = () =>
   which('claude') || [path.join(os.homedir(), '.local/bin/claude')].find(f => fs.existsSync(f)) || ''
 /** Empty until every part is there: `.installing` marks an install that has not finished. */
 export function comfyFolder(): string {
-  const d = settings().comfyDir || path.join(ENGINES, 'ComfyUI')
+  const d = settings().comfyDir || path.join(enginesDir(), 'ComfyUI')
   return !fs.existsSync(path.join(d, '.installing')) &&
     fs.existsSync(path.join(d, 'main.py')) &&
     fs.existsSync(path.join(d, '.venv/bin/python'))
@@ -123,9 +123,11 @@ export function comfyFolder(): string {
 }
 
 export function browserPath(): string {
-  const own = path.join(ENGINES, 'browser')
+  const own = path.join(enginesDir(), 'browser')
   const mine = fs.existsSync(own)
-    ? (fs.readdirSync(own, { recursive: true }) as string[]).find(f => /(^|\/)chrome$/.test(f))
+    ? (fs.readdirSync(own, { recursive: true }) as string[]).find(
+        f => /(^|\/)chrome$/.test(f) && fs.existsSync(path.join(own, f.split('/')[0], 'INSTALLATION_COMPLETE')),
+      )
     : ''
   const p =
     [
@@ -205,6 +207,34 @@ const hint = (pkgs: string) => {
 }
 
 export type Check = { ok: boolean; reason: string; command: string }
+
+/** What the ready-made engine expects from the system, and the package that brings it. Small installs can lack these. */
+const LIBRARIES: Record<string, Record<Family, string>> = {
+  'libgomp.so.1': { debian: 'libgomp1', fedora: 'libgomp', arch: 'gcc-libs', suse: 'libgomp1', other: '' },
+  'libssl.so.3': {
+    debian: 'libssl3t64',
+    // Newer systems come with version 4. Fedora renamed the package for version 3, so ask for the file instead.
+    fedora: "'libssl.so.3()(64bit)'",
+    arch: 'openssl-3',
+    suse: 'libopenssl3',
+    other: '',
+  },
+  'libstdc++.so.6': { debian: 'libstdc++6', fedora: 'libstdc++', arch: 'gcc-libs', suse: 'libstdc++6', other: '' },
+}
+export function engineLibraries(known = knownLibraries()): Check {
+  const lines = known.split('\n').filter(l => l.includes('x86-64'))
+  const missing = Object.keys(LIBRARIES).filter(
+    name => lines.length && !lines.some(l => l.trim().startsWith(`${name} `)),
+  )
+  if (!missing.length || settings().llamaServer) return { ok: true, reason: '', command: '' }
+  const packages = [...new Set(missing.map(l => LIBRARIES[l][distro().family]))].join(' ')
+  return { ok: false, reason: `This system does not have ${missing.join(' and ')}.`, command: hint(packages) }
+}
+/** The list the system itself uses to find libraries. Systems without one are not judged. */
+function knownLibraries(): string {
+  const tool = ['/sbin/ldconfig', '/usr/sbin/ldconfig', '/usr/bin/ldconfig'].find(f => fs.existsSync(f))
+  return tool ? (spawnSync(tool, ['-p'], { encoding: 'utf8', timeout: 5000 }).stdout ?? '') : ''
+}
 let box: { at: number; v: Check; run: string[] } | null = null
 /** Tries the sandbox for real. If it can't work here, agents get no command tool at all: there is no unprotected fallback. */
 export function sandboxState(): Check {
@@ -258,6 +288,14 @@ export function sandboxState(): Check {
     limited ? [run, ...limits, bwrap] : [bwrap],
   )
 }
+let canHold: boolean | undefined
+/** Runs a program so that Linux keeps its memory use to about this much. The rest stays free for everything else. */
+export function heldTo(gb: number): string[] {
+  const run = which('systemd-run')
+  const limit = ['--user', '--scope', '--quiet', '--collect', '-p', `MemoryHigh=${gb}G`, '--']
+  canHold ??= !!run && spawnSync(run, [...limit, '/usr/bin/true'], { timeout: 8000 }).status === 0
+  return canHold ? [run, ...limit] : []
+}
 export function launcher(): string[] {
   const s = sandboxState()
   if (!s.ok) throw new Error(s.reason)
@@ -305,4 +343,36 @@ export function screenState(): Check {
       command: '',
     }
   return { ok: true, reason: '', command: '' }
+}
+
+/** The same command without questions, for running it with the rights the user gives in the system's own password window. */
+export const asRoot = (command: string) =>
+  command
+    .replace(/\bsudo /g, '')
+    .replace(/\bapt install/g, 'apt-get install -y')
+    .replace(/\bdnf install/g, 'dnf install -y')
+    .replace(/\bpacman -S/g, 'pacman -S --noconfirm')
+    .replace(/\bzypper install/g, 'zypper --non-interactive install')
+/** Whether this desktop can ask for the password itself. The app never sees it. */
+export const canAsk = () => !!which('pkexec')
+/** Installs what a check found missing. Only commands from this file are ever run this way. */
+export async function installSystem(id: string): Promise<void> {
+  const checks: Record<string, () => Check> = { sandbox: sandboxState, screen: screenState, engine: engineLibraries }
+  const check = Object.hasOwn(checks, id) ? checks[id]() : null
+  if (!check) throw new Error('Unknown program.')
+  if (check.ok) return
+  if (!check.command || !canAsk()) throw new Error('Your system has to install this. Run the command in a terminal.')
+  await new Promise<void>((ok, no) =>
+    execFile(which('pkexec'), ['/bin/sh', '-c', asRoot(check.command)], { timeout: 900_000 }, (e, out, err) => {
+      box = null
+      if (!e) return ok()
+      const closed = e.code === 126 || e.code === 127
+      const why = `${out}\n${err}`.trim().split('\n').slice(-4).join('\n')
+      no(
+        new Error(
+          closed ? 'The password was not given, so nothing was installed.' : `It could not be installed.\n${why}`,
+        ),
+      )
+    }),
+  )
 }

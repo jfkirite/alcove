@@ -23,7 +23,7 @@ else http.createServer((q,r)=>{if(q.url==='/health')return r.end('ok');r.writeHe
 )
 fs.writeFileSync(path.join(home, 'data/settings.json'), JSON.stringify({ llamaServer: fake }))
 const { saveSettings } = await import('../server/config.ts')
-const { autoModels, complete, engineState, gpuSettingsChanged, roomMb, suits, unloadAll } =
+const { autoModels, complete, engineState, gpuSettingsChanged, roomMb, suits, unloadAll, warmUp } =
   await import('../server/engine.ts')
 const ask = (say: string[] = []) =>
   complete({
@@ -135,4 +135,26 @@ test('leaving room for games frees the card at once and limits the next load', a
   assert.throws(() => saveSettings({ gpuUse: 'most' }))
   assert.throws(() => saveSettings({ idleMinutes: -1 }))
   await unloadAll()
+})
+test('typing loads the model once, never beside other work, and it leaves again when nothing is sent', async () => {
+  await unloadAll()
+  fs.writeFileSync(mode, 'busy')
+  saveSettings({ idleMinutes: 0.02 })
+  const starts = () => fs.readFileSync(calls, 'utf8').trim().split('\n').length
+  assert.equal(warmUp('m/Tiny.gguf'), true)
+  assert.equal(warmUp('m/Tiny.gguf'), false, 'once is enough')
+  const said: string[] = []
+  assert.equal((await ask(said)).text, 'hi')
+  assert.ok(!said.some(s => /another job/.test(s)), 'its own warm-up is not another job')
+  const n = starts()
+  assert.equal(warmUp('m/Tiny.gguf'), false, 'it is loaded already')
+  const busy = ask()
+  assert.equal(warmUp('m/Other.gguf'), false, 'a reply in progress is left alone')
+  await busy
+  assert.equal(starts(), n)
+  await unloadAll()
+  assert.equal(warmUp('m/Tiny.gguf'), true)
+  assert.ok(await later(() => !!engineState().loaded, 3000))
+  assert.ok(await later(() => !engineState().loaded, 6000), 'typed, but never sent')
+  saveSettings({ idleMinutes: 5 })
 })

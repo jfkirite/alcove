@@ -87,6 +87,10 @@
   color: var(--code);
 }
 
+details .command {
+  margin: 6px 0 10px;
+  overflow-x: auto;
+}
 .command {
   width: 100%;
   padding: 12px 14px;

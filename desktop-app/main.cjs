@@ -268,10 +268,25 @@ async function menu() {
     ]),
   )
 }
-if (!app.requestSingleInstanceLock()) app.quit()
+if (!app.requestSingleInstanceLock({ file: process.env.APPIMAGE || '', version: app.getVersion() })) app.quit()
 else {
-  app.on('second-instance', () => {
-    if (link && !quitting) show()
+  app.on('second-instance', (_e, _args, _dir, other) => {
+    if (quitting) return
+    if (link) show()
+    const parts = v =>
+      String(v || 0)
+        .split('.')
+        .map(Number)
+    const [a, b] = [parts(other?.version), parts(app.getVersion())]
+    const newer = other?.file && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0
+    if (!newer) return
+    const choice = dialog.showMessageBoxSync({
+      message: `You opened a newer version of ${name}.`,
+      detail: 'Quit this one, then open the new file again. It takes the place of the old version by itself.',
+      buttons: ['Quit now', 'Later'],
+      cancelId: 1,
+    })
+    if (choice === 0) app.quit()
   })
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(

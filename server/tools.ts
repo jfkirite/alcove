@@ -15,7 +15,8 @@ import {
 import { desktop } from './desktop.ts'
 import { describeWrite, listInside, readInside, writeInside } from './files.ts'
 import { callMcp, mcpTools } from './mcp.ts'
-import { generate, saveImage } from './media.ts'
+import { generate, LONGEST, saveImage } from './media.ts'
+import type { Tell } from './progress.ts'
 import { decodeEntities, guardedGet, pageText } from './net.ts'
 import { gitCommit, runCommand } from './sandbox.ts'
 import { hasBrowser, sandboxState } from './system.ts'
@@ -24,7 +25,7 @@ type Ctx = {
   place: Place
   target?: Target
   signal: AbortSignal
-  say: (s: string) => void
+  say: Tell
   delegate: (task: string, title: string) => Promise<string>
 }
 export type Result = { text: string; media?: string[] }
@@ -317,7 +318,12 @@ export const TOOLS: Record<string, Def> = {
   generate_image: {
     group: 'media',
     description: 'Make a picture. It is shown to the user.',
-    params: { prompt: str('Detailed description'), width: int('Pixels'), height: int('Pixels') },
+    params: {
+      prompt: str('Detailed description'),
+      width: int('Pixels, 256 to 2048'),
+      height: int('Pixels, 256 to 2048'),
+      photo: bool('Make it look like a real photo'),
+    },
     required: ['prompt'],
     run: async (a, c) => {
       const r = await generate('image', a, c.say, c.signal)
@@ -330,7 +336,9 @@ export const TOOLS: Record<string, Def> = {
     params: {
       prompt: str('Detailed description'),
       image: str('Optional: file name of a picture to animate'),
-      seconds: int('1 to 5'),
+      seconds: int(`1 to ${LONGEST}. Each 5 seconds take several minutes`),
+      best: bool('Best quality in 1920x1080, at most 5 seconds. Takes very long, so only when the user asks for it'),
+      photo: bool('Make it look like a real photo'),
     },
     required: ['prompt'],
     run: async (a, c) => {

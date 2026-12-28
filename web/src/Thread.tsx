@@ -1,6 +1,6 @@
 // The messages of a chat, with every step an agent takes.
 import { useEffect, useState } from 'react'
-import { api, type Message, type Part, type ToolPart } from './api.ts'
+import { about, api, type Message, type Part, type ToolPart } from './api.ts'
 import { Button } from './components/controls.tsx'
 import { Icon } from './components/Icon.tsx'
 import { Markdown } from './components/Markdown.tsx'
@@ -108,6 +108,18 @@ function Step({ part: p, runId, open: openAtFirst, onAnimate }: StepProps) {
         <span className="tool-state">{p.progress ?? (p.state === 'done' && p.ms ? time(p.ms) : STATES[p.state])}</span>
       </button>
       {asking && <Question part={p} runId={runId} />}
+      {p.state === 'running' && p.share !== undefined && (
+        <div className="tool-progress" data-mode={p.name === 'generate_video' ? 'video' : 'image'}>
+          <progress max={1} value={p.share} aria-label="How much is done" />
+          <span>{Math.round(p.share * 100)}%</span>
+          <span>{p.left === undefined ? 'Working out how long it takes' : `${about(p.left)} left`}</span>
+          {p.rough && (
+            <p className="note">
+              First time on this computer, so this is a rough guess. The more you make, the better it gets.
+            </p>
+          )}
+        </div>
+      )}
       {open && !asking && (body || Object.keys(p.args).length > 0 || p.result) && (
         <div className="tool-body">
           {body ? <pre>{body}</pre> : <Facts rows={Object.entries(p.args)} />}

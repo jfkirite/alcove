@@ -1,4 +1,4 @@
-// Approvals for screen control also appear as a system notification, so answering one doesn't change the active window.
+// Messages on the desktop. Approvals for screen control appear there too, so answering one doesn't change the active window.
 import { spawn } from 'node:child_process'
 import { settings } from './config.ts'
 import type { Part } from './db.ts'
@@ -43,4 +43,10 @@ export function notifyApproval(
       p.kill()
     },
   }
+}
+
+/** Tells the user that something that took a while is finished, wherever they are now. */
+export function notifyDone(title: string, body: string) {
+  const args = ['-a', settings().appName, '-i', 'alcove', '--', title, body.replace(/[<>&]/g, ' ').slice(0, 160)]
+  spawn('notify-send', args, { stdio: 'ignore' }).on('error', () => {}) // no notification program
 }

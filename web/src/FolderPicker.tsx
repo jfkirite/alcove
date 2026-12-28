@@ -1,4 +1,4 @@
-// Picks a folder on this computer for a project.
+// Picks a folder on this computer.
 import { useEffect, useState } from 'react'
 import { api } from './api.ts'
 import { Button, IconButton } from './components/controls.tsx'
@@ -9,8 +9,14 @@ type Folder = { path: string; parent: string; folders: string[]; problem: string
 const placeName = (p: string) =>
   p.startsWith('/home/') ? 'Home' : ({ '/mnt': 'Other drives', '/run/media': 'Removable drives' }[p] ?? p)
 
-type Props = { onPick: (folder: string) => Promise<unknown>; onClose: () => void }
-export function FolderPicker({ onPick, onClose }: Props) {
+type Props = {
+  title: string
+  note: string
+  action: string
+  onPick: (folder: string) => Promise<unknown>
+  onClose: () => void
+}
+export function FolderPicker({ title, note, action, onPick, onClose }: Props) {
   const [at, setAt] = useState<Folder | null>(null)
   const [error, setError] = useState('')
   const fail = (e: Error) => setError(e.message)
@@ -21,10 +27,8 @@ export function FolderPicker({ onPick, onClose }: Props) {
   useEffect(() => go(''), [])
 
   return (
-    <Dialog wide title="Open a folder as a project" onClose={onClose}>
-      <p className="note">
-        Agents in this project can read and change the real files in this folder, and nothing outside it.
-      </p>
+    <Dialog wide title={title} onClose={onClose}>
+      <p className="note">{note}</p>
       <div className="folder-path">
         <IconButton icon="up" label="Up one folder" disabled={!at?.parent} onClick={() => at && go(at.parent)} />
         <span>{at?.path}</span>
@@ -49,7 +53,7 @@ export function FolderPicker({ onPick, onClose }: Props) {
       <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>
         <Button look="solid" disabled={!at || !!at.problem} onClick={() => at && onPick(at.path).catch(fail)}>
-          Open this folder
+          {action}
         </Button>
       </div>
     </Dialog>

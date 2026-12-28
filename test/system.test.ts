@@ -8,9 +8,13 @@ const home = (process.env.ALCOVE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'a
 after(() => fs.rmSync(home, { recursive: true, force: true }))
 process.env.XDG_CONFIG_HOME = path.join(home, 'cfg')
 process.env.ALCOVE_LAUNCH = JSON.stringify(['/opt/My "App" 100%/al$cove'])
-const { autostart, setAutostart } = await import('../server/autostart.ts')
-const { bestVariant, distro, hardware, oldSystem } = await import('../server/system.ts'),
-  { setupState } = await import('../server/setup.ts')
+process.env.XDG_DATA_HOME = path.join(home, 'share')
+const { autostart, newer, refreshAutostart, setAutostart, setShortcuts } = await import('../server/autostart.ts')
+const { asRoot, bestVariant, distro, engineLibraries, hardware, installSystem, oldSystem } =
+    await import('../server/system.ts'),
+  { getFeatures, setPlace, setupState, tidyInstalls } = await import('../server/setup.ts'),
+  { enginesDir, modelsDir, saveSettings, settings } = await import('../server/config.ts'),
+  { checkNew } = await import('../server/projects.ts')
 type H = Parameters<typeof bestVariant>[0]
 const pc = (gpu: H['gpu'], vulkan = true): H => ({ cpu: '', avx2: true, ramGb: 16, gpu, vulkan })
 test('each kind of computer gets the right engine', () => {
@@ -77,4 +81,101 @@ test('start at login writes a safe entry and removes it again', () => {
   )
   assert.deepEqual(setAutostart(false), { can: true, on: false })
   assert.ok(!fs.existsSync(f))
+})
+test('each kind of work asks for what it needs, once, and says why it can not run', async () => {
+  const s = await setupState()
+  const of = (id: string) => s.features.find(f => f.id === id)!
+  assert.deepEqual(
+    s.features.map(f => f.id),
+    ['chat', 'code', 'image', 'video'],
+  )
+  for (const f of s.features) assert.ok(f.parts.includes('engine') && f.models.includes(s.suggested), f.id)
+  assert.ok(of('video').parts.includes('media') && of('video').models.includes('image'))
+  for (const f of s.features) for (const m of f.models) if (!f.why) assert.ok(s.models.find(x => x.id === m)!.fits, m)
+  await assert.rejects(getFeatures([]), /Pick at least one/)
+  await assert.rejects(getFeatures(['nonsense']), /Pick at least one/)
+})
+test('models and engines can go to another folder, until something is installed', async () => {
+  fs.rmSync(path.join(home, 'models'), { recursive: true, force: true })
+  const base = fs.mkdtempSync(path.join(os.homedir(), 'alcove-test-'))
+  try {
+    setPlace(base)
+    assert.equal(settings().filesDir, path.join(base, 'Alcove'))
+    assert.equal(enginesDir(), path.join(base, 'Alcove/engines'))
+    assert.equal(modelsDir(), path.join(base, 'Alcove/models'))
+    assert.deepEqual(fs.readdirSync(base), [], 'trying the place leaves nothing behind')
+    for (const p of ['/etc', os.homedir(), path.join(os.homedir(), '.config'), 'relative'])
+      assert.throws(() => setPlace(p), p)
+    setPlace(base) // picking the same place again is fine
+    for (const p of [base, path.join(base, 'Alcove')]) {
+      fs.mkdirSync(p, { recursive: true })
+      assert.throws(() => checkNew(p), /engines and models/, 'agents never reach the programs the app runs')
+    }
+    assert.ok(checkNew(fs.mkdtempSync(path.join(base, 'beside-'))))
+    // A half-finished download counts for what is left, and its leftovers go at the next start.
+    const chat = path.join(modelsDir(), 'chat/x')
+    fs.mkdirSync(chat, { recursive: true })
+    const left = async () => (await setupState()).models.find(m => m.id === 'light')!.left
+    const before = await left()
+    fs.writeFileSync(path.join(chat, 'Qwen3.5-4B-Q4_K_M.gguf.0123456789ab.part'), '')
+    fs.truncateSync(path.join(chat, 'Qwen3.5-4B-Q4_K_M.gguf.0123456789ab.part'), 2e9)
+    assert.ok(Math.abs(before - (await left()) - 2) < 0.01)
+    fs.rmSync(modelsDir(), { recursive: true })
+    fs.mkdirSync(path.join(enginesDir(), '.new-abc'), { recursive: true })
+    tidyInstalls()
+    assert.deepEqual(fs.readdirSync(enginesDir()), [])
+    fs.mkdirSync(path.join(base, 'Alcove/engines/llama'), { recursive: true })
+    assert.throws(() => setPlace(''), /installed already/)
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+    assert.equal((await setupState()).place.away, true, 'a drive that is gone is noticed')
+    saveSettings({ filesDir: '' })
+  }
+})
+test('the one-file version keeps its own copy, which only a newer one replaces', () => {
+  const file = path.join(home, 'Alcove-Setup.AppImage')
+  const copy = path.join(home, 'Alcove.AppImage')
+  const launch = process.env.ALCOVE_LAUNCH
+  process.env.ALCOVE_LAUNCH = JSON.stringify([file])
+  try {
+    fs.writeFileSync(file, 'one')
+    setShortcuts({ menu: true, desktop: false })
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'one')
+    assert.ok(fs.statSync(copy).mode & 0o100)
+    const entry = path.join(home, 'share/applications/alcove.desktop')
+    if (!fs.existsSync('/usr/share/applications/alcove.desktop'))
+      assert.ok(fs.readFileSync(entry, 'utf8').includes(`Exec="${copy}"\n`))
+    fs.writeFileSync(file, 'two')
+    refreshAutostart()
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'one', 'the same version is left alone')
+    fs.writeFileSync(copy + '.version', '0.0.1')
+    refreshAutostart()
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'two')
+  } finally {
+    process.env.ALCOVE_LAUNCH = launch
+  }
+  assert.ok(newer('0.1.10', '0.1.9') && !newer('0.1.3', '0.1.3') && !newer('0.1.3', '0.2.0') && newer('1.0.0', '0.9.9'))
+})
+test('a missing program is installed through the password window of the system, with a fixed command', async () => {
+  assert.equal(asRoot('sudo apt install bubblewrap'), 'apt-get install -y bubblewrap')
+  assert.equal(asRoot('sudo pacman -S --needed bubblewrap'), 'pacman -S --noconfirm --needed bubblewrap')
+  assert.equal(asRoot('sudo zypper install a b'), 'zypper --non-interactive install a b')
+  assert.ok(!asRoot('sudo apt install x && sudo install -m 644 a b && sudo c').includes('sudo'))
+  for (const id of ['', 'rm', 'sandbox; rm -rf /']) await assert.rejects(installSystem(id), /Unknown/)
+})
+test('a system without what the engine needs is told before anything is downloaded', () => {
+  const has = (...names: string[]) => names.map(n => `\t${n} (libc6,x86-64) => /usr/lib/${n}`).join('\n')
+  assert.equal(engineLibraries(has('libgomp.so.1', 'libssl.so.3', 'libstdc++.so.6')).ok, true)
+  assert.equal(engineLibraries('').ok, true, 'a system that can not tell is not judged')
+  const c = engineLibraries(
+    `${has('libssl.so.3', 'libstdc++.so.6')}\n\tlibgomp.so.1 (libc6) => /usr/lib32/libgomp.so.1`,
+  )
+  assert.equal(c.ok, false, 'the 32-bit one does not count')
+  assert.match(c.reason, /libgomp\.so\.1/)
+  assert.ok(!/libssl/.test(c.reason))
+  assert.equal(
+    engineLibraries(has('libgomp.so.1', 'libssl.so.4', 'libstdc++.so.6')).ok,
+    false,
+    'version 4 is not version 3',
+  )
 })

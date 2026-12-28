@@ -198,6 +198,12 @@ export function SettingsPage({ state, status, reload, onQuit }: Props) {
             />
           )}
         </Field>
+        <Switch
+          label="Get ready while I type"
+          note="Loads the model at the first letter, so the answer comes sooner. It does nothing while the graphics card is busy."
+          on={s.warmUp}
+          onChange={warmUp => set({ warmUp })}
+        />
       </Section>
 
       <Section title="You and the app">

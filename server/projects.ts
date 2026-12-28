@@ -2,12 +2,12 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { BASE, DATA, ROOT, WORKSPACE } from './config.ts'
+import { BASE, DATA, ROOT, settings, WORKSPACE } from './config.ts'
 import { getProject, listProjects } from './db.ts'
 
 const HOME = fs.realpathSync(os.homedir())
 const PLACES = [HOME, '/mnt', '/media', '/run/media', '/srv']
-const under = (p: string, dir: string) => p === dir || p.startsWith(dir + path.sep)
+export const under = (p: string, dir: string) => p === dir || p.startsWith(dir + path.sep)
 
 /** Accepts a normal folder and refuses anything that would expose keys, sign-ins, settings or this app itself. */
 export function checkFolder(input: string): string {
@@ -57,10 +57,17 @@ export function listFolders(input: string) {
     places: PLACES.filter(d => fs.existsSync(d)),
   }
 }
+/** Programs that run outside the sandbox live in the place picked during setup, so agents may never get to it. */
+function apart(p: string) {
+  const files = settings().filesDir
+  if (files && (under(p, files) || under(files, p)))
+    throw new Error('This folder holds the engines and models of this app. Choose another one.')
+}
 /** Projects inside each other would let one agent swap out the other's folder. */
 export function checkNew(input: string): string {
-  const p = checkFolder(input),
-    clash = listProjects().find(x => x.folder !== p && (under(p, x.folder) || under(x.folder, p)))
+  const p = checkFolder(input)
+  apart(p)
+  const clash = listProjects().find(x => x.folder !== p && (under(p, x.folder) || under(x.folder, p)))
   if (clash)
     throw new Error(`This folder overlaps with the project "${clash.name}". Projects can't be inside each other.`)
   return p
@@ -83,5 +90,6 @@ export function placeFor(projectId: string): Place {
   if (!p) throw new Error('That project no longer exists.')
   if (checkFolder(p.folder) !== p.folder)
     throw new Error('The project folder has moved. Remove the project and add it again.')
+  apart(p.folder)
   return { id: p.id, folder: p.folder, home, name: p.name, stamp: stamp(p.folder) }
 }

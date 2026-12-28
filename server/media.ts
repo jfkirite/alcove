@@ -1,9 +1,12 @@
 // Images and video through ComfyUI workflow files. A workflow is ComfyUI's API-format JSON with {{placeholders}}.
+import { execFile } from 'node:child_process'
 import { randomInt, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { MEDIA, WORKFLOWS, modelsDir, settings } from './config.ts'
-import { killComfy, withComfy } from './engine.ts'
+import { complete, killComfy, modelFor, withComfy } from './engine.ts'
+import { estimate, Meter, type Stage, type Tell } from './progress.ts'
 import { comfyFolder, hardware, type Hardware } from './system.ts'
 
 type Values = Record<string, string | number>
@@ -21,10 +24,12 @@ export function fill(node: unknown, v: Values): unknown {
   return node
 }
 const places = () => WORKFLOWS.filter(d => fs.existsSync(d))
+/** Workflows for one step of the work, which are not offered as a choice of their own. */
+const SPECIAL = ['image-large-', 'video-from-image-', 'video-continue-', 'video-best-', 'video-enlarge-']
 export const listWorkflows = (kind: string) =>
   [...new Set(places().flatMap(d => fs.readdirSync(d)))]
     .filter(
-      f => f.startsWith(kind + '-') && f.endsWith('.json') && (kind !== 'video' || !f.startsWith('video-from-image-')),
+      f => f.startsWith(kind + '-') && f.endsWith('.json') && !SPECIAL.some(x => x !== kind + '-' && f.startsWith(x)),
     )
     .sort()
 /** What a workflow needs. Stronger ones have a higher rank and are used when the computer can run them. */
@@ -70,76 +75,389 @@ export async function bestWorkflow(kind: string, h?: Hardware, ready: (g: Graph)
   return (all.find(w => vram >= (w.meta.vramGb ?? 0) && hw.ramGb >= (w.meta.ramGb ?? 0)) ?? all.at(-1))?.f ?? ''
 }
 
-const snap = (n: unknown, d: number, max: number, step = 16) =>
-  Math.min(max, Math.max(256, Math.round((Number(n) || d) / step) * step))
+type Say = (s: string) => void
+/** Tells the user what is going on, and keeps count of how far the whole job is. */
+type Work = { say: Say; meter: Meter }
+const under = (w: Work, name: string): Work => ({ say: s => w.say(`${name}: ${s}`), meter: w.meter })
+type Made = { files: string[]; summary: string }
+const between = (n: unknown, d: number, min: number, max: number) => Math.min(max, Math.max(min, Number(n) || d))
+const snap = (n: number, step: number) => Math.max(step, Math.round(n / step) * step)
+
+/** Above this many pixels one pass turns small things to mush, so a smaller picture is made first and its detail painted again. */
+const LARGE = 1.6e6
+/** The longest clip made in one go, in seconds. Longer videos are joined from several. */
+const CLIP = 5
+export const LONGEST = 30
+/** Frames a clip takes over from the one before it, so that the movement carries on. */
+const OVERLAP = 5
+
+const OTHER_STYLE =
+  /\b(draw(n|ings?)?|paint(ed|ings?)?|sketch\w*|illustrat\w*|cartoons?|anime|manga|comics?|watercolou?rs?|logos?|icons?|diagrams?|posters?|vector|isometric|engraving|pixel art|3d|render(ed|ing)?|clay|lego)\b/i
+const DESCRIBE = `Turn the request into one detailed description of a real photograph, 80 to 130 words, in English.
+Keep everything that was asked for: the same subjects, number of people, action, place, time and mood. Do not add people or events.
+Describe what can be seen: materials and their wear, the texture of skin, cloth, wood, stone and plants, where the light comes from, and what is in the background. Prefer plain, concrete words over praise such as "stunning".
+Never mention a camera, lens, photographer or equipment, because they would appear in the picture.
+Answer with the description only.`
+/** Pictures look real when real things are described: rust, rope, creases. The light chat model writes that from a few words. */
+const needsWords = (prompt: string) => !OTHER_STYLE.test(prompt) && prompt.split(/\s+/).length <= 60
+async function asPhoto(prompt: string, { say, meter }: Work, signal: AbortSignal): Promise<string> {
+  if (!needsWords(prompt)) return prompt
+  try {
+    const model = await modelFor('chat')
+    if (!model && !settings().externalUrl) throw new Error('no language model')
+    meter.begin(DESCRIBING)
+    meter.enter('words')
+    say('Describing it as a photo')
+    const messages = [
+      { role: 'system' as const, content: DESCRIBE },
+      { role: 'user' as const, content: prompt },
+    ]
+    // A model that never stops talking must not hold up the picture.
+    const enough = new AbortController()
+    let length = 0
+    const count = (t: string) => {
+      if ((length += t.length) > 8000) enough.abort()
+    }
+    const stop = AbortSignal.any([signal, enough.signal])
+    const heard = { onText: count, onThinking: count }
+    const r = await complete({ model, activity: 'image', thinking: 'off', messages, signal: stop, say, ...heard })
+    meter.end()
+    const text = r.text.trim()
+    // The request itself comes first, because a small model can leave part of it out.
+    if (text.length > prompt.length && text.length < 2500) return `${prompt.replace(/[.\s]+$/, '')}. ${text}`
+  } catch {
+    signal.throwIfAborted()
+  }
+  return plainPhoto(prompt)
+}
+/** The same idea without a language model. */
+export const plainPhoto = (prompt: string) =>
+  `Candid documentary photograph in natural light. ${prompt.replace(/[.\s]+$/, '')}. Real materials with fine natural texture, wear and small imperfections, natural colours, crisp detail near and far.`
+
+/** Splits a number of frames into parts of at most about `most`. Every number suits the models, which work in steps of 4. */
+export function split(total: number, most: number): number[] {
+  const out = [Math.min(total, most + 1)]
+  for (let left = total - out[0]; left > 0; left -= most) out.push(Math.min(left, most))
+  return out
+}
+/** Frames that are enlarged together. More of them would fill the computer's memory at 1920 x 1080. */
+const ENLARGE = 48
 
 export async function generate(
   kind: 'image' | 'video',
   a: Record<string, unknown>,
-  say: (s: string) => void,
+  tell: Tell,
   signal: AbortSignal,
-): Promise<{ files: string[]; summary: string }> {
+): Promise<Made> {
   const prompt = String(a.prompt ?? '').trim()
   if (!prompt) throw new Error('Describe what to make first.')
-  let from = a.image ? mediaFile(String(a.image)) : '',
-    still = ''
+  const seed = Number.isInteger(a.seed) ? Number(a.seed) : randomInt(2 ** 31)
+  const t0 = Date.now()
+  const meter = new Meter(tell)
+  meter.plan(await stages(kind, { ...a, prompt, seed }))
+  const work = { say: (s: string) => meter.say(s), meter }
+  const { file, files, size, note } = await (kind === 'image' ? picture : video)(
+    { ...a, prompt, seed },
+    work,
+    signal,
+  ).finally(() => meter.stop())
+  return {
+    files,
+    summary: `${note}Made ${files.length} ${kind} file(s): ${files.join(', ')}. ${size}, seed ${seed}, ${((Date.now() - t0) / 1000).toFixed(0)} s, workflow ${file}. The user can already see the result.`,
+  }
+}
+
+type Asked = Record<string, unknown> & { prompt: string; seed: number }
+type Result = { file: string; files: string[]; size: string; note: string }
+
+const DESCRIBING = 'describe'
+const stage = (kind: Stage['kind'], file: string, pixels: number, frames = 1): Stage => ({
+  ...{ file, kind, pixels, frames },
+  graph: readWorkflow(file).graph,
+})
+/** Everything a job goes through, in order, so that its time can be judged before and while it runs. */
+async function stages(kind: 'image' | 'video', a: Asked): Promise<Stage[]> {
+  if (kind === 'image') {
+    const p = await pictureSetup(a)
+    const own = p.file ? [stage('image', p.file, p.width * p.height)] : []
+    if (a.photo !== true || !needsWords(a.prompt)) return own
+    const graph = { words: { class_type: 'Describe', inputs: {} } }
+    return [{ file: DESCRIBING, kind, graph, pixels: 0, frames: 1 }, ...own]
+  }
+  if (a.best === true) {
+    const v = await bestSetup(a)
+    const first = a.image ? [] : await stages('image', { ...a, width: v.cropWidth, height: v.cropHeight })
+    const last = (v.enlarge ? split(v.frames, ENLARGE) : []).map((n, k) =>
+      stage('video', v.enlarge, v.cropWidth * v.cropHeight, n + (k ? OVERLAP : 0)),
+    )
+    return [...first, stage('video', v.file, v.width * v.height, v.frames), ...last]
+  }
+  const v = await videoSetup(a)
+  const first = v.wantsPicture ? await stages('image', { ...a, width: v.width, height: v.height }) : []
+  const file = await v.fileFor(!!a.image || v.wantsPicture)
+  if (!file) return first
+  const clips = v
+    .partsOf(file)
+    .parts.map((n, k) => stage('video', k ? v.next : file, v.width * v.height, n + (k ? OVERLAP : 0)))
+  return [...first, ...clips]
+}
+/** About how many seconds this would take here, or null before anything like it was made. */
+export async function howLong(
+  kind: 'image' | 'video',
+  a: Record<string, unknown>,
+): Promise<ReturnType<typeof estimate>> {
+  try {
+    return estimate(await stages(kind, { ...a, prompt: String(a.prompt ?? ''), seed: 0 }))
+  } catch {
+    return null
+  }
+}
+
+async function pictureSetup(a: Asked) {
+  const cropWidth = Math.round(between(a.width, 1024, 256, 2048))
+  const cropHeight = Math.round(between(a.height, 1024, 256, 2048))
+  const [width, height] = [cropWidth, cropHeight].map(n => Math.ceil(n / 16) * 16)
+  const chosen = settings().imageWorkflow
+  const large = width * height > LARGE ? await bestWorkflow('image-large') : ''
+  const file = listWorkflows('image').includes(chosen) ? chosen : large || (await bestWorkflow('image'))
+  return { file, large, width, height, cropWidth, cropHeight }
+}
+async function picture(a: Asked, work: Work, signal: AbortSignal): Promise<Result> {
+  const { file, large, width, height, cropWidth, cropHeight } = await pictureSetup(a)
+  if (!file) throw new Error('The image model is not installed yet. Open Setup to add it.')
+  const prompt = a.photo === true ? await asPhoto(a.prompt, work, signal) : a.prompt
+  const values = {
+    prompt,
+    seed: a.seed,
+    ...{ width, height, cropWidth, cropHeight },
+    firstWidth: snap(width / 1.5, 16),
+    firstHeight: snap(height / 1.5, 16),
+  }
+  const files = await runWorkflow('image', file, values, {}, work, signal)
+  return {
+    file,
+    files,
+    size: file === large ? `${cropWidth}x${cropHeight}` : `${width}x${height}`,
+    note: prompt === a.prompt ? '' : `Described as: ${prompt}\n\n`,
+  }
+}
+
+async function bestSetup(a: Asked) {
+  const file = await bestWorkflow('video-best')
+  if (!file) throw new Error('Best quality needs Wan 2.2 5B. Open Setup to add it, or switch Best quality off.')
+  const seconds = between(a.seconds, 3, 1, CLIP)
+  const [cropWidth, cropHeight] = [between(a.width, 1920, 256, 1920), between(a.height, 1080, 256, 1920)].map(
+    Math.round,
+  )
+  // The model was made for about this many pixels, whatever the shape.
+  const scale = Math.min(1, Math.sqrt((1280 * 704) / (cropWidth * cropHeight)))
+  const [width, height] = [cropWidth, cropHeight].map(n => snap(n * scale, 32))
+  const frames = Math.round((seconds * (readWorkflow(file).meta.fps ?? 24)) / 4) * 4 + 1
+  const enlarge = width < cropWidth ? await bestWorkflow('video-enlarge') : ''
+  return { file, enlarge, seconds, frames, width, height, cropWidth, cropHeight }
+}
+/** The slow way: the model's own size and all of its steps, then every frame enlarged and sharpened. */
+async function bestVideo(a: Asked, work: Work, signal: AbortSignal): Promise<Result> {
+  const { file, enlarge, seconds, frames, width, height, cropWidth, cropHeight } = await bestSetup(a)
+  let image = a.image ? mediaFile(String(a.image)) : ''
+  let note = ''
+  if (!image) {
+    const first = await picture({ ...a, width: cropWidth, height: cropHeight }, under(work, 'First picture'), signal)
+    image = mediaFile(first.files[0])
+    note = `${first.note}Made the picture ${first.files[0]} first, then animated it. `
+  }
+  const values = { prompt: a.prompt, seed: a.seed, width, height, frames }
+  const made = await runWorkflow('video', file, values, { image }, under(work, 'Video'), signal)
+  const small = `${width}x${height}, ${seconds} seconds`
+  if (!enlarge)
+    return { file, files: made, size: small, note: `${note}Add SeedVR2 in Setup to get ${cropWidth}x${cropHeight}. ` }
+  const pieces: string[] = []
+  try {
+    const video = mediaFile(made[0])
+    const parts = split(frames, ENLARGE)
+    let from = 0
+    for (const [i, n] of parts.entries()) {
+      // Each piece sees a few frames of the one before it, so that the two look alike where they meet.
+      const overlap = i ? OVERLAP : 0
+      const piece = { takeFrom: from - overlap, frames: n + overlap, overlap }
+      const values = { seed: a.seed, width: cropWidth, height: cropHeight, ...piece }
+      const name = parts.length > 1 ? `Enlarging, part ${i + 1} of ${parts.length}` : 'Enlarging'
+      pieces.push((await runWorkflow('video', enlarge, values, { video }, under(work, name), signal))[0])
+      from += n
+    }
+    const files = pieces.length > 1 ? [await join(pieces)] : pieces
+    fs.rmSync(video, { force: true })
+    return {
+      file,
+      files,
+      size: `${cropWidth}x${cropHeight}, ${seconds} seconds`,
+      note: `${note}Enlarged from ${width}x${height}. `,
+    }
+  } catch (e) {
+    // The video itself is finished, so it is kept, also when the user stops here.
+    for (const p of pieces) fs.rmSync(path.join(MEDIA, p), { force: true })
+    return {
+      file,
+      files: made,
+      size: small,
+      note: `${note}It could not be enlarged: ${(e as Error).message.slice(0, 200)} `,
+    }
+  }
+}
+
+async function videoSetup(a: Asked) {
+  const seconds = between(a.seconds, 3, 1, LONGEST)
+  const long = seconds > CLIP
+  const chosen = long ? '' : settings().videoWorkflow
+  // Clips can only be joined when the same model makes them all.
+  const next = long ? await bestWorkflow('video-continue') : ''
+  if (long && !next)
+    throw new Error(
+      `Videos longer than ${CLIP} seconds need Wan 2.2 5B Turbo. Open Setup to add it, or pick a shorter length.`,
+    )
+  const width = snap(between(a.width, 832, 256, 1280), 32)
+  const height = snap(between(a.height, 480, 256, 1280), 32)
   // Small video models follow a picture far better than words, so make the picture first and then animate it.
-  if (
-    kind === 'video' &&
-    !from &&
-    !settings().videoWorkflow &&
-    (await bestWorkflow('image')) &&
-    (await bestWorkflow('video-from-image'))
-  ) {
-    say('Making the first picture')
+  const wantsPicture =
+    !a.image && !chosen && !!(await bestWorkflow('image')) && !!(await bestWorkflow('video-from-image'))
+  const fileFor = async (fromPicture: boolean) => {
+    const base = fromPicture ? 'video-from-image' : 'video'
+    if (next) return next.replace('video-continue', base)
+    return !fromPicture && listWorkflows(base).includes(chosen) ? chosen : bestWorkflow(base)
+  }
+  const partsOf = (file: string) => {
+    const fps = readWorkflow(file).meta.fps ?? 24
+    const total = Math.round((seconds * fps) / 4) * 4 + 1
+    return { fps, parts: long ? split(total, CLIP * fps) : [total] }
+  }
+  return { seconds, long, next, width, height, wantsPicture, fileFor, partsOf }
+}
+async function video(a: Asked, work: Work, signal: AbortSignal): Promise<Result> {
+  if (a.best === true) return bestVideo(a, work, signal)
+  const { seconds, long, next, width, height, wantsPicture, fileFor, partsOf } = await videoSetup(a)
+  let from = a.image ? mediaFile(String(a.image)) : ''
+  let note = ''
+  if (wantsPicture)
     try {
-      still = (
-        await generate(
-          'image',
-          { prompt, width: a.width, height: a.height, seed: a.seed },
-          s => say(`First picture: ${s}`),
-          signal,
-        )
-      ).files[0]
-      from = mediaFile(still)
+      const first = await picture({ ...a, width, height }, under(work, 'First picture'), signal)
+      from = mediaFile(first.files[0])
+      note = `${first.note}Made the picture ${first.files[0]} first, then animated it. `
     } catch (e) {
       signal.throwIfAborted()
-      say(`Going straight to video, because the first picture failed: ${(e as Error).message.slice(0, 160)}`)
+      work.say(`Going straight to video, because the first picture failed: ${(e as Error).message.slice(0, 160)}`)
     }
+  const file = await fileFor(!!from)
+  if (!file) throw new Error('The video model is not installed yet. Open Setup to add it.')
+  const { fps, parts } = partsOf(file)
+  const values = { prompt: a.prompt, seed: a.seed, width, height }
+  const clips: string[] = []
+  try {
+    for (const [i, frames] of parts.entries()) {
+      const part = long ? under(work, `Clip ${i + 1} of ${parts.length}`) : work
+      const more = { frames: frames + OVERLAP, overlap: OVERLAP, takeFrom: parts[i - 1] - OVERLAP }
+      const made = i
+        ? runWorkflow(
+            'video',
+            next,
+            { ...values, seed: a.seed + i, ...more },
+            { video: mediaFile(clips[i - 1]) },
+            part,
+            signal,
+          )
+        : runWorkflow('video', file, { ...values, frames }, from ? { image: from } : {}, part, signal)
+      clips.push((await made)[0])
+    }
+  } catch (e) {
+    // What is finished is worth keeping, unless the user pressed Stop.
+    if (signal.aborted || !clips.length) {
+      for (const c of clips) fs.rmSync(path.join(MEDIA, c), { force: true })
+      throw e
+    }
+    note += `Only ${clips.length} of ${parts.length} clips could be made: ${(e as Error).message.slice(0, 200)} `
   }
-  const base = kind === 'video' && from ? 'video-from-image' : kind
-  const chosen = kind === 'image' ? settings().imageWorkflow : from ? '' : settings().videoWorkflow
-  const file = listWorkflows(base).includes(chosen) ? chosen : await bestWorkflow(base)
-  if (!file) throw new Error(`The ${kind} model is not installed yet. Open Setup to add it.`)
-  const work = readWorkflow(file)
-  const seed = Number.isInteger(a.seed) ? Number(a.seed) : randomInt(2 ** 31)
-  const video = kind === 'video'
-  const values: Values = {
-    prompt,
-    seed,
-    width: snap(a.width, video ? 832 : 1024, video ? 1280 : 1536, video ? 32 : 16),
-    height: snap(a.height, video ? 480 : 1024, video ? 1280 : 1536, video ? 32 : 16),
-    frames: Math.round((Math.min(5, Math.max(1, Number(a.seconds) || 3)) * (work.meta.fps ?? 24)) / 4) * 4 + 1,
+  let files = clips
+  if (clips.length > 1)
+    try {
+      files = [await join(clips)]
+      note += `Joined ${clips.length} clips. `
+    } catch (e) {
+      note += `The clips could not be joined, so they are shown one by one: ${(e as Error).message.slice(0, 200)} `
+    }
+  const frames = parts.slice(0, clips.length).reduce((x, y) => x + y)
+  const made = clips.length < parts.length ? Math.round(frames / fps) : seconds
+  return { file, files, size: `${width}x${height}, ${made} seconds`, note }
+}
+
+/** Joins clips into one file with the video library that comes with ComfyUI, and removes the clips. */
+async function join(clips: string[]): Promise<string> {
+  const comfy = comfyFolder()
+  if (!comfy) throw new Error('ComfyUI has no .venv folder here.')
+  const name = `${randomUUID()}.mp4`
+  const paths = [name, ...clips].map(c => path.join(MEDIA, c))
+  try {
+    const script = path.join(import.meta.dirname, 'join-clips.py')
+    await promisify(execFile)(path.join(comfy, '.venv/bin/python'), [script, ...paths], { timeout: 120_000 })
+  } catch (e) {
+    fs.rmSync(paths[0], { force: true })
+    throw e
   }
+  for (const p of paths.slice(1)) fs.rmSync(p, { force: true })
+  return name
+}
+
+/** What a step of a workflow does, in plain words. */
+const plainName = (type: string) =>
+  ({
+    KSampler: 'Drawing',
+    VAEDecodeTiled: 'Finishing the picture',
+    VAEDecode: 'Finishing the picture',
+    VAEEncodeTiled: 'Reading the frames',
+    CLIPTextEncode: 'Reading the description',
+    SeedVR2PostProcessing: 'Matching the colours',
+    SaveImage: 'Saving',
+    SaveVideo: 'Saving',
+    CreateVideo: 'Putting the frames together',
+  })[type] ?? (/Loader/.test(type) ? 'Loading the model' : 'Preparing')
+const COPIES = 'alcove-copies/alcove'
+/** Runs one workflow in ComfyUI and brings back the files it made. `give` holds files the workflow reads. */
+function runWorkflow(
+  kind: 'image' | 'video',
+  file: string,
+  values: Values,
+  give: Record<string, string>,
+  { say, meter }: Work,
+  signal: AbortSignal,
+): Promise<string[]> {
   return withComfy(kind, say, signal, async () => {
+    meter.begin(file)
     const url = settings().comfyUrl
-    if (from) {
+    const sent: Values = {}
+    for (const [key, from] of Object.entries(give)) {
       const form = new FormData()
-      form.set('image', new Blob([fs.readFileSync(from)]), path.basename(from))
+      form.set('image', new Blob([fs.readFileSync(from)]), `alcove-${key}${path.extname(from)}`)
       form.set('overwrite', 'true')
       const up = await fetch(url + '/api/upload/image', { method: 'POST', body: form, signal })
-      if (!up.ok) throw new Error('ComfyUI refused the starting image.')
-      values.image = ((await up.json()) as { name: string }).name
+      if (!up.ok) throw new Error(`ComfyUI refused the starting ${key}.`)
+      sent[key] = ((await up.json()) as { name: string }).name
     }
     const client = randomUUID()
-    const graph = fill(work.graph, values) as Graph
+    const graph = fill(readWorkflow(file).graph, { ...values, ...sent }) as Graph
+    // ComfyUI keeps its own copy of everything. In a folder of their own, those copies can be cleared (see startComfy).
+    if (!settings().comfyDir)
+      for (const n of Object.values(graph)) if (n.inputs.filename_prefix === 'alcove') n.inputs.filename_prefix = COPIES
     const ws = new WebSocket(`${url.replace(/^http/, 'ws')}/ws?clientId=${client}`)
     ws.addEventListener('message', e => {
       if (typeof e.data !== 'string') return
       try {
         const m = JSON.parse(e.data)
-        if (m.type === 'progress') say(`Step ${m.data.value} of ${m.data.max}`)
-        else if (m.type === 'executing' && m.data.node) say(`Running ${graph[m.data.node]?.class_type ?? m.data.node}`)
+        if (m.type === 'execution_cached') meter.cached(m.data.nodes ?? [])
+        else if (m.type === 'progress') {
+          meter.count(m.data.value, m.data.max)
+          say(`Step ${m.data.value} of ${m.data.max}`)
+        } else if (m.type === 'executing' && m.data.node) {
+          meter.enter(m.data.node)
+          say(plainName(graph[m.data.node]?.class_type ?? m.data.node))
+        }
       } catch {
         /* not a status message */
       }
@@ -157,7 +475,6 @@ export async function generate(
         throw new Error(
           `ComfyUI rejected the workflow: ${j.error?.message ?? ''} ${JSON.stringify(j.node_errors ?? {}).slice(0, 700)}`,
         )
-      const t0 = Date.now()
       for (;;) {
         if (signal.aborted) {
           await cancel(url, j.prompt_id)
@@ -192,10 +509,8 @@ export async function generate(
               files.push(name)
             }
         if (!files.length) throw new Error('ComfyUI finished but saved no file.')
-        return {
-          files,
-          summary: `${still ? `Made the picture ${still} first, then animated it. ` : ''}Made ${files.length} ${kind} file(s): ${files.join(', ')}. ${values.width}x${values.height}, seed ${seed}, ${((Date.now() - t0) / 1000).toFixed(0)} s, workflow ${file}. The user can already see the result.`,
-        }
+        meter.end()
+        return files
       }
     } finally {
       ws.close()

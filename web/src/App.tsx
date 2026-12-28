@@ -14,6 +14,7 @@ import { FlowsPage } from './pages/Flows.tsx'
 import { ModelsPage } from './pages/Models.tsx'
 import { SettingsPage } from './pages/Settings.tsx'
 import { SetupPage } from './pages/Setup.tsx'
+import { Wizard } from './pages/Wizard.tsx'
 import { Sidebar, type View } from './Sidebar.tsx'
 import { Thread } from './Thread.tsx'
 
@@ -37,8 +38,9 @@ export function App() {
   const [sidebar, setSidebar] = useState(!narrow)
   const [wasNarrow, setWasNarrow] = useState(narrow)
   if (narrow !== wasNarrow) {
+    // Making the window smaller should not lay the sidebar over the page, and a wide window has room for it.
     setWasNarrow(narrow)
-    if (narrow) setSidebar(false) // making the window smaller should not lay the sidebar over the page
+    setSidebar(!narrow)
   }
   const [files, setFiles] = useState(false)
 
@@ -61,9 +63,6 @@ export function App() {
   useEffect(() => {
     document.title = name
   }, [name])
-  useEffect(() => {
-    if (settings && !settings.setupDone) setView('setup')
-  }, [settings?.setupDone])
 
   // The panel opens by itself the first time a reply writes a file, if there is room.
   const wrote = !!chat.live?.some(p => isTool(p) && ['write_file', 'edit_file'].includes(p.name) && p.state === 'done')
@@ -100,6 +99,14 @@ export function App() {
   if (!state || !settings)
     return <div className="center-page">{error ? <p className="error">{error}</p> : <p>Opening</p>}</div>
 
+  if (!settings.setupDone)
+    return (
+      <>
+        <Wizard state={state} reload={reload} />
+        <Questions />
+      </>
+    )
+
   const project = state.projects.find(p => p.id === projectId)
   const activeProject = project?.id ?? ''
   const tuckAway = () => narrow && setSidebar(false)
@@ -127,6 +134,12 @@ export function App() {
     newChat()
   }
 
+  // The model loads while the first words are typed, so it is ready sooner.
+  const warm = () => {
+    if (choice.mode === 'image' || choice.mode === 'video') return
+    const model = modelInUse(state, choice, draft.images.length > 0)?.id
+    api('warm', { mode: choice.mode, model, harness: choice.harness }).catch(() => {})
+  }
   const send = async () => {
     const sent = draft
     const mine = chat.visit.current
@@ -202,6 +215,7 @@ export function App() {
       busy={chat.busy}
       totalMb={status?.gpu?.totalMb ?? 0}
       onSend={send}
+      onStart={warm}
       onStop={() => api(`runs/${chat.runId}/stop`, {}).catch(fail)}
       onView={go}
     />
@@ -261,7 +275,7 @@ export function App() {
   const page = () => {
     switch (view) {
       case 'setup':
-        return <SetupPage state={state} status={status} reload={reload} onDone={newChat} />
+        return <SetupPage />
       case 'models':
         return <ModelsPage state={state} status={status} reload={reload} onDefault={() => setChoice({ picks: {} })} />
       case 'flows':
@@ -370,7 +384,15 @@ export function App() {
           onClose={() => setFiles(false)}
         />
       )}
-      {picking && <FolderPicker onPick={addProject} onClose={() => setPicking(false)} />}
+      {picking && (
+        <FolderPicker
+          title="Open a folder as a project"
+          note="Agents in this project can read and change the real files in this folder, and nothing outside it."
+          action="Open this folder"
+          onPick={addProject}
+          onClose={() => setPicking(false)}
+        />
+      )}
       <Questions />
     </div>
   )

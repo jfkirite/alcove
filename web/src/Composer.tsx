@@ -1,7 +1,7 @@
 // The prompt box and its options.
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { MODES, shortName, type Harness, type Model, type State } from './api.ts'
-import { fitNote, modelInUse, pickedModel, slot, type Choice } from './choice.ts'
+import { about, api, MODES, shortName, type Harness, type Model, type State } from './api.ts'
+import { fitNote, LONGEST_BEST, modelInUse, pickedModel, sizeOf, slot, type Choice } from './choice.ts'
 import { arrowKeys, IconButton, OneOf, Pill } from './components/controls.tsx'
 import { Icon } from './components/Icon.tsx'
 import { Select } from './components/Select.tsx'
@@ -14,7 +14,13 @@ const SHAPES = [
   ['wide', 'Wide'],
   ['tall', 'Tall'],
 ] as const
-const LENGTHS = [1, 2, 3, 4, 5].map(n => ({ value: String(n), label: n === 1 ? '1 second' : `${n} seconds` }))
+/** Only for pictures. It takes about twice as long as the others. */
+const FULL = ['full', '1920 x 1080'] as const
+const LENGTHS = [1, 2, 3, 4, 5, 10, 15, 20, 30].map(n => ({
+  value: String(n),
+  label: n === 1 ? '1 second' : `${n} seconds`,
+  note: n > 5 ? `${n / 5} clips joined. Takes ${n / 5} times as long as 5 seconds` : undefined,
+}))
 const MAX_IMAGES = 4
 
 const readImage = (f: File) =>
@@ -53,10 +59,24 @@ type Props = {
   /** The size of the graphics card in MB, 0 without one. */
   totalMb: number
   onSend: () => void
+  /** The first words of a message are being typed. */
+  onStart: () => void
   onStop: () => void
   onView: (view: 'models' | 'settings') => void
 }
-export function Composer({ state, choice, setChoice, draft, setDraft, busy, totalMb, onSend, onStop, onView }: Props) {
+export function Composer({
+  state,
+  choice,
+  setChoice,
+  draft,
+  setDraft,
+  busy,
+  totalMb,
+  onSend,
+  onStart,
+  onStop,
+  onView,
+}: Props) {
   const text = useRef<HTMLTextAreaElement>(null)
   const files = useRef<HTMLInputElement>(null)
   const [note, setNote] = useState('')
@@ -99,6 +119,28 @@ export function Composer({ state, choice, setChoice, draft, setDraft, busy, tota
     onSend()
   }
   const usePc = () => (state.settings.desktopControl ? setChoice({ desktop: !choice.desktop }) : onView('settings'))
+
+  // How long this would take here, known once something like it was made.
+  const [takes, setTakes] = useState<{ seconds: number; rough: boolean } | null>()
+  const size = media ? JSON.stringify(sizeOf(choice)) : ''
+  const fromPicture = draft.images.length > 0
+  useEffect(() => {
+    if (!size || busy) return
+    let current = true
+    api<typeof takes>('estimate', { mode, size: JSON.parse(size), image: fromPicture }).then(
+      r => current && setTakes(r && 'seconds' in r ? r : null),
+      () => current && setTakes(undefined),
+    )
+    return () => {
+      current = false
+    }
+  }, [mode, size, fromPicture, busy])
+  const time = () => {
+    if (!media || busy || takes === undefined) return ''
+    if (!takes) return 'The first one also measures how fast this computer is, so its time will be a rough guess.'
+    if (takes.rough) return `${about(takes.seconds)}, as a rough guess. The more you make here, the better it gets.`
+    return takes.seconds > 20 ? `${about(takes.seconds)} on this computer.` : ''
+  }
 
   const warning =
     !media && builtIn && model && !model.vision && draft.images.length > 0
@@ -160,7 +202,10 @@ export function Composer({ state, choice, setChoice, draft, setDraft, busy, tota
           aria-label="Message"
           placeholder={MODES.find(m => m.id === mode)?.hint}
           value={draft.text}
-          onChange={e => setDraft({ ...draft, text: e.target.value })}
+          onChange={e => {
+            if (!draft.text && e.target.value && !busy) onStart()
+            setDraft({ ...draft, text: e.target.value })
+          }}
           onPaste={e => {
             if (!e.clipboardData.files.length) return
             e.preventDefault()
@@ -210,15 +255,40 @@ export function Composer({ state, choice, setChoice, draft, setDraft, busy, tota
               </Pill>
             )}
             {media && (
-              <OneOf label="Shape" value={choice.shape} options={SHAPES} onChange={shape => setChoice({ shape })} />
+              <OneOf
+                label="Shape"
+                value={mode === 'video' && choice.shape === 'full' ? 'wide' : choice.shape}
+                options={mode === 'image' ? [...SHAPES, FULL] : SHAPES}
+                onChange={shape => setChoice({ shape })}
+              />
+            )}
+            {media && (
+              <Pill
+                on={choice.photo}
+                icon="eye"
+                title="Make it look like a real photo. Drawings, cartoons and other styles you name are left alone."
+                onClick={() => setChoice({ photo: !choice.photo })}
+              >
+                Photo look
+              </Pill>
+            )}
+            {mode === 'video' && (
+              <Pill
+                on={choice.best}
+                icon="up"
+                title="1920 x 1080 with the steadiest movement, up to 5 seconds. Takes much longer."
+                onClick={() => setChoice({ best: !choice.best })}
+              >
+                Best quality
+              </Pill>
             )}
             {mode === 'video' && (
               <Select
                 look="pill"
                 icon="clock"
                 label="Length"
-                value={String(choice.seconds)}
-                options={LENGTHS}
+                value={String(choice.best ? Math.min(LONGEST_BEST, choice.seconds) : choice.seconds)}
+                options={choice.best ? LENGTHS.filter(l => Number(l.value) <= LONGEST_BEST) : LENGTHS}
                 onChange={s => setChoice({ seconds: Number(s) })}
               />
             )}
@@ -248,7 +318,7 @@ export function Composer({ state, choice, setChoice, draft, setDraft, busy, tota
           </div>
         </div>
       </div>
-      {[note, warning].filter(Boolean).map(t => (
+      {[note, warning, time()].filter(Boolean).map(t => (
         <p key={t} className="note" role="status">
           {t}
         </p>

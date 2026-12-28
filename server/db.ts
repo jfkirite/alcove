@@ -22,6 +22,11 @@ export type Part =
       media?: string[]
       ms?: number
       progress?: string
+      /** How much of it is done, from 0 to 1, and about how many seconds are left. */
+      share?: number
+      left?: number
+      /** This computer never did this before, so the time is a guess. */
+      rough?: boolean
       depth?: number
       needs?: 'approval' | 'handover'
       about?: { label: string; value: string }[]

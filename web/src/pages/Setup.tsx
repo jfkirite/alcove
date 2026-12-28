@@ -1,19 +1,19 @@
 // Looks at the computer and installs what it needs.
 import { useCallback, useEffect, useState } from 'react'
 import type { setupState } from '../../../server/setup.ts'
-import { api, gb, type State, type Status } from '../api.ts'
+import { api, gb } from '../api.ts'
 import { Button, CopyButton } from '../components/controls.tsx'
 import { Icon } from '../components/Icon.tsx'
 import { usePolling } from '../hooks.ts'
 import { ErrorText, Item, Page, Section, useAction } from './page.tsx'
+import { Place } from './Wizard.tsx'
 
 type Info = Awaited<ReturnType<typeof setupState>>
 type Part = Info['parts'][number]
 type Offer = Info['models'][number]
 const READY = <span className="tag">Ready</span>
 
-type Props = { state: State; status: Status | null; reload: () => void; onDone: () => void }
-export function SetupPage({ state, status, reload, onDone }: Props) {
+export function SetupPage() {
   const { error, run } = useAction()
   const [info, setInfo] = useState<Info | null>(null)
   const [checking, setChecking] = useState(false)
@@ -21,21 +21,9 @@ export function SetupPage({ state, status, reload, onDone }: Props) {
   useEffect(() => void run(load()), [load, run])
   usePolling(load, 2000)
 
-  const first = !state.settings.setupDone
-  const title = first ? 'Get this computer ready' : 'Setup'
-  if (!info) return <Page title={title} lead={error || 'Looking at this computer'} />
-
+  if (!info) return <Page title="Setup" lead={error || 'Looking at this computer'} />
   const { system } = info
-  const engine = info.parts.find(p => p.id === 'engine')!
-  const usable = engine.ready && state.models.length > 0
   const act = (path: string, body: object) => run(api(path, body).then(() => load()))
-  const finish = () =>
-    run(
-      api('settings', { setupDone: true }).then(() => {
-        reload()
-        onDone()
-      }),
-    )
   const recheck = async () => {
     setChecking(true)
     await run(load(true))
@@ -43,44 +31,33 @@ export function SetupPage({ state, status, reload, onDone }: Props) {
   }
 
   const part = (p: Part) => (
-    <PartItem
+    <JobItem
       key={p.id}
-      part={p}
-      onInstall={() => act('setup/install', { part: p.id })}
+      item={p}
+      onStart={() => act('setup/install', { part: p.id })}
       onStop={() => act('setup/cancel', { part: p.id })}
     />
   )
   const model = (m: Offer) => (
-    <Item
+    <JobItem
       key={m.id}
-      name={m.name}
-      note={`${m.about} ${m.gb} GB.`}
-      end={
-        m.ready ? (
-          READY
-        ) : (
-          <Button
-            look={m.id === info.suggested && !usable ? 'solid' : undefined}
-            onClick={() => act('setup/model', { id: m.id })}
-          >
-            Download
-          </Button>
-        )
-      }
+      item={{ ...m, size: gb(m.gb * 1e9), needed: false }}
+      verb="Download"
+      onStart={() => act('setup/model', { id: m.id })}
+      onStop={() => act('setup/cancel', { part: m.id })}
     />
   )
+  const engine = info.parts.find(p => p.id === 'engine')!
   const shown = info.models.filter(m => m.fits || m.ready)
   const tooLarge = info.models.filter(m => !m.fits && !m.ready)
   return (
-    <Page
-      title={title}
-      lead={
-        first
-          ? 'You need the engine and one language model to start. Everything else can wait.'
-          : 'What is installed, and what this computer can run.'
-      }
-    >
+    <Page title="Setup" lead="What is installed, and what this computer can run.">
       <ErrorText text={error || system.problem} />
+      {info.place.away && (
+        <Section title="Where everything goes">
+          <Place info={info} onPick={folder => run(api('setup/place', { folder }).then(() => load()))} />
+        </Section>
+      )}
       <Section title="This computer">
         <p>
           {system.distro}. {system.gpu || 'No graphics card found, so models will run on the processor'}. {system.ramGb}{' '}
@@ -96,7 +73,6 @@ export function SetupPage({ state, status, reload, onDone }: Props) {
           responsible for how you use them.
         </p>
         <ul className="list">{shown.map(model)}</ul>
-        <DownloadSummary status={status} />
         {tooLarge.length > 0 && (
           <details>
             <summary>Too large for this computer</summary>
@@ -115,14 +91,7 @@ export function SetupPage({ state, status, reload, onDone }: Props) {
               lead={<Icon name={c.ok ? 'check' : 'close'} className={`state-icon ${c.ok ? 'ok' : ''}`} />}
               name={c.name}
               note={c.reason}
-              more={
-                c.command && (
-                  <>
-                    <pre className="command">{c.command}</pre>
-                    <CopyButton text={c.command} />
-                  </>
-                )
-              }
+              more={c.command && <Missing check={c} onDone={() => load(true)} />}
             />
           ))}
         </ul>
@@ -130,62 +99,75 @@ export function SetupPage({ state, status, reload, onDone }: Props) {
           {checking ? 'Checking' : 'Check again'}
         </Button>
       </Section>
-      {first && (
-        <div className="bar">
-          <Button look="solid" disabled={!usable} onClick={finish}>
-            Start using the app
-          </Button>
-          {!usable && <Button onClick={finish}>Skip for now</Button>}
-        </div>
-      )}
     </Page>
   )
 }
 
-function PartItem({ part: p, onInstall, onStop }: { part: Part; onInstall: () => void; onStop: () => void }) {
-  const { job } = p
+/** A system program that is missing: a button that installs it, and the command for people who prefer that. */
+export function Missing({ check, onDone }: { check: Info['checks'][number]; onDone: () => Promise<unknown> }) {
+  const { error, run } = useAction()
+  const [busy, setBusy] = useState(false)
+  const install = async () => {
+    setBusy(true)
+    if (await run(api('setup/system', { id: check.id }))) await run(onDone())
+    setBusy(false)
+  }
+  return (
+    <>
+      {check.ask && (
+        <>
+          <Button look="solid" disabled={busy} onClick={install}>
+            {busy ? 'Installing' : 'Install it for me'}
+          </Button>
+          <p className="note">Your system opens its own password window for this. Alcove never sees the password.</p>
+        </>
+      )}
+      <ErrorText text={error} />
+      <details>
+        <summary>{check.ask ? 'Do it yourself instead' : 'Run this in a terminal'}</summary>
+        <pre className="command">{check.command}</pre>
+        <CopyButton text={check.command} />
+      </details>
+    </>
+  )
+}
+
+type Job = { state: string; step: string; done: number; size: number; error?: string }
+type JobItemProps = {
+  item: { name: string; about: string; size: string; ready: boolean; needed: boolean; job: Job | null }
+  verb?: string
+  onStart: () => void
+  onStop: () => void
+}
+/** Something that can be installed, with how far it is. */
+export function JobItem({
+  item: { name, about, size, ready, needed, job },
+  verb = 'Install',
+  onStart,
+  onStop,
+}: JobItemProps) {
   const working = job?.state === 'working'
+  const plain = about.replace(/\.$/, '')
   const note = () => {
-    if (!job) return p.ready ? p.about : `${p.about}. ${p.size}`
+    if (ready) return about
+    if (!job) return `${plain}. ${size}`
     if (!working) return <span className="error">{job.error || 'Stopped'}</span>
     return (
       <>
         {job.step}
-        {job.size > 0 && `, ${gb(job.done)} of ${gb(job.size)}`}
+        {job.size > 0 && job.done > 0 && `, ${gb(job.done)} of ${gb(job.size)}`}
         <progress max={job.size || undefined} value={job.size ? job.done : undefined} />
       </>
     )
   }
   const end = () => {
+    if (ready) return READY
     if (working) return <Button onClick={onStop}>Stop</Button>
-    if (p.ready) return READY
     return (
-      <Button look={p.needed ? 'solid' : undefined} onClick={onInstall}>
-        {job ? 'Try again' : 'Install'}
+      <Button look={needed ? 'solid' : undefined} onClick={onStart}>
+        {job ? 'Try again' : verb}
       </Button>
     )
   }
-  return <Item name={p.name} note={note()} end={end()} />
-}
-
-function DownloadSummary({ status }: { status: Status | null }) {
-  const jobs = status?.downloads ?? []
-  const going = jobs.filter(j => ['queued', 'downloading', 'checking'].includes(j.state))
-  const total = (key: 'done' | 'size') => gb(going.reduce((n, j) => n + j[key], 0))
-  return (
-    <>
-      {going.length > 0 && (
-        <p className="note" role="status">
-          Downloading {going.length} {going.length === 1 ? 'file' : 'files'}: {total('done')} of {total('size')}
-        </p>
-      )}
-      {jobs
-        .filter(j => j.state === 'failed')
-        .map(j => (
-          <p key={j.id} className="error">
-            {j.file}: {j.error}
-          </p>
-        ))}
-    </>
-  )
+  return <Item name={name} note={note()} end={end()} />
 }

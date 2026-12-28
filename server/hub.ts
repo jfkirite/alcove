@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { modelsDir } from './config.ts'
+import { modelsDir, settings } from './config.ts'
 
 const HF = 'https://huggingface.co'
 const REPO = /^[\w.-]+\/[\w.-]+$/
@@ -60,6 +60,9 @@ export async function repoFiles(repo: string): Promise<{ commit: string; gated: 
 }
 
 export async function startDownload(repo: string, file: string | RegExp, kind: string): Promise<void> {
+  const place = settings().filesDir
+  if (place && !fs.existsSync(path.dirname(place)))
+    throw new Error(`The drive with your models is not connected: ${place}.`)
   if (!KINDS.includes(kind)) throw new Error('Unknown model type.')
   const info = await repoFiles(repo)
   const f = info.files.find(x => (typeof file === 'string' ? x.path === file : file.test(x.path)))

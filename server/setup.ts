@@ -1,18 +1,25 @@
 // Installs the parts that are too large or too machine-specific to ship: the model engine, image tools, Hermes and a browser.
 // Everything goes in the app's own folder and needs no administrator rights. The engine and the Python installer are checked against
 // fixed checksums before they are unpacked. ComfyUI, the Python packages, Hermes and the browser come from their publishers over HTTPS.
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { ENGINES, HARNESS, ROOT, modelsDir } from './config.ts'
-import { startDownload } from './hub.ts'
+import { BASE, enginesDir, harnessDir, modelsDir, ROOT, saveSettings, settings } from './config.ts'
+import { shortcuts } from './autostart.ts'
+import { listProjects } from './db.ts'
+import { complete, modelFor, suits } from './engine.ts'
+import { listDownloads, startDownload, stopDownload } from './hub.ts'
+import { generate } from './media.ts'
+import { checkFolder, under } from './projects.ts'
 import {
   bestVariant,
+  canAsk,
   claudePath,
   comfyFolder,
   distro,
+  engineLibraries,
   oldSystem,
   hardware,
   hasBrowser,
@@ -146,9 +153,9 @@ function exec(
     )
   })
 }
-const tmp = () => fs.mkdtempSync(path.join(ENGINES, '.new-'))
+const tmp = () => fs.mkdtempSync(path.join(enginesDir(), '.new-'))
 async function uv(job: Job): Promise<string> {
-  const bin = path.join(ENGINES, 'uv')
+  const bin = path.join(enginesDir(), 'uv')
   if (fs.existsSync(bin)) return bin
   job.step = 'Getting the Python installer'
   const d = tmp()
@@ -184,17 +191,17 @@ const WORK: Record<PartId, (job: Job) => Promise<void>> = {
         throw new Error('The engine download did not contain the expected program.')
       job.step = 'Checking that it runs'
       await exec(job, path.join(flat, 'llama-server'), ['--version'], { env: { LD_LIBRARY_PATH: flat } })
-      fs.rmSync(path.join(ENGINES, dir), { recursive: true, force: true })
-      fs.renameSync(flat, path.join(ENGINES, dir))
-      fs.writeFileSync(path.join(ENGINES, 'llama-current'), dir)
+      fs.rmSync(path.join(enginesDir(), dir), { recursive: true, force: true })
+      fs.renameSync(flat, path.join(enginesDir(), dir))
+      fs.writeFileSync(path.join(enginesDir(), 'llama-current'), dir)
     } finally {
       fs.rmSync(d, { recursive: true, force: true })
     }
   },
   async media(job) {
     const u = await uv(job),
-      dir = path.join(ENGINES, 'ComfyUI'),
-      env = { UV_PYTHON_INSTALL_DIR: path.join(ENGINES, 'python'), UV_CACHE_DIR: path.join(ENGINES, 'cache') }
+      dir = path.join(enginesDir(), 'ComfyUI'),
+      env = { UV_PYTHON_INSTALL_DIR: path.join(enginesDir(), 'python'), UV_CACHE_DIR: path.join(enginesDir(), 'cache') }
     if (!fs.existsSync(path.join(dir, 'main.py'))) {
       job.step = 'Downloading ComfyUI'
       const d = tmp()
@@ -227,28 +234,47 @@ const WORK: Record<PartId, (job: Job) => Promise<void>> = {
     fs.writeFileSync(marker, '')
     job.step = 'Setting up Python'
     await exec(job, u, ['venv', '--clear', '--python', '3.13', '--managed-python', venv], { env })
+    // On AMD the automatic choice needs ROCm on the system, and quietly leaves the card out without it.
+    const brand = (await hardware()).gpu?.vendor
     job.step = 'Downloading the image and video libraries (several GB)'
     await exec(
       job,
       u,
-      ['pip', 'install', '--python', py, 'torch', 'torchvision', 'torchaudio', '--torch-backend=auto'],
+      [
+        'pip',
+        'install',
+        '--python',
+        py,
+        'torch',
+        'torchvision',
+        'torchaudio',
+        `--torch-backend=${brand === 'amd' ? 'rocm7.2' : 'auto'}`,
+      ],
       { env },
     )
     await exec(job, u, ['pip', 'install', '--python', py, '-r', path.join(dir, 'requirements.txt')], { env })
     job.step = 'Checking that it runs'
-    await exec(job, py, [
-      '-c',
-      'import torch, aiohttp, safetensors; print(torch.__version__, torch.cuda.is_available())',
-    ])
+    await exec(job, py, ['-c', 'import torch, aiohttp, safetensors; print(torch.__version__)'])
+    if (brand === 'nvidia' || brand === 'amd')
+      try {
+        await exec(job, py, ['-c', 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)'])
+      } catch {
+        job.ctl.signal.throwIfAborted()
+        throw new Error(
+          brand === 'amd'
+            ? 'The image tools can not use this graphics card. AMD supports the Radeon RX 6000 series and newer, and your user must be in the groups "render" and "video". Chat and coding work without this.'
+            : 'The image tools can not use this graphics card. Update the NVIDIA driver, restart, and try again. Chat and coding work without this.',
+        )
+      }
     fs.rmSync(marker)
     fs.rmSync(env.UV_CACHE_DIR, { recursive: true, force: true })
   },
   async hermes(job) {
     const u = await uv(job),
-      dir = path.join(HARNESS, 'hermes'),
+      dir = path.join(harnessDir(), 'hermes'),
       env = {
         UV_PYTHON_INSTALL_DIR: path.join(dir, 'python'),
-        UV_CACHE_DIR: path.join(ENGINES, 'cache-hermes'),
+        UV_CACHE_DIR: path.join(enginesDir(), 'cache-hermes'),
         UV_LINK_MODE: 'copy',
       }
     fs.mkdirSync(dir, { recursive: true })
@@ -270,18 +296,21 @@ const WORK: Record<PartId, (job: Job) => Promise<void>> = {
       job,
       process.execPath,
       [path.join(ROOT, 'node_modules/playwright-core/cli.js'), 'install', 'chromium', '--no-shell'],
-      { env: { PLAYWRIGHT_BROWSERS_PATH: path.join(ENGINES, 'browser') } },
+      { env: { PLAYWRIGHT_BROWSERS_PATH: path.join(enginesDir(), 'browser') } },
     )
   },
 }
 export function install(id: PartId) {
   if (!(id in WORK)) throw new Error('Unknown part.')
   if (jobs.get(id)?.state === 'working') return
+  needPlace()
   if (id === 'engine' && oldSystem()) throw new Error(oldSystem())
+  if (id === 'engine' && !engineLibraries().ok)
+    throw new Error(`${engineLibraries().reason} Install it first, in Setup.`)
   if (process.arch !== 'x64') throw new Error('Automatic setup supports 64-bit Intel and AMD computers only.')
-  fs.mkdirSync(ENGINES, { recursive: true })
+  fs.mkdirSync(enginesDir(), { recursive: true })
   const need = { engine: 3, media: 20, hermes: 3, browser: 2 }[id],
-    disk = fs.statfsSync(ENGINES)
+    disk = fs.statfsSync(enginesDir())
   if (disk.bavail * disk.bsize < need * 1e9) throw new Error(`This needs about ${need} GB of free disk space.`)
   const job: Job = { state: 'working', step: 'Starting', done: 0, size: 0, log: [], ctl: new AbortController() }
   jobs.set(id, job)
@@ -293,7 +322,13 @@ export function install(id: PartId) {
     },
   )
 }
-export const cancelInstall = (id: PartId) => jobs.get(id)?.ctl.abort()
+export function cancelInstall(id: string) {
+  jobs.get(id as PartId)?.ctl.abort()
+  const p = PICKS.find(x => x.id === id)
+  if (!p) return
+  const others = PICKS.filter(x => x !== p && modelJob(x)?.state === 'working') // a file that another one needs goes on
+  for (const j of listDownloads()) if (isFile(p, j) && !others.some(o => isFile(o, j))) stopDownload(j.id)
+}
 export const cancelAll = () => {
   for (const j of jobs.values()) j.ctl.abort()
 }
@@ -314,6 +349,8 @@ const SWIFT = 'OS-Software/Swift-Qwen4-35B-A3B-Uncensored-Heretic-GGUF',
   LFM = 'AtomicChat/LFM3-1.7B-Uncensored-GGUF',
   ZI = 'Comfy-Org/Z-Image-Turbo',
   WAN = 'Comfy-Org/Wan-2.2'
+/** The app itself decides later which model it uses, so ask the same question here. */
+const runs = (sizeGb: number, h: Hardware) => suits({ id: '', name: '', vision: true, moe: true, sizeGb }, h)
 const PICKS: Pick[] = [
   {
     id: 'tiny',
@@ -347,7 +384,7 @@ const PICKS: Pick[] = [
       [SWIFT, /GSQ-RCO-IQ3_XXS-00002-of-00002\.gguf$/, 'chat'],
       [SWIFT, /^mmproj.*\.gguf$/, 'chat'],
     ],
-    ok: h => h.ramGb >= 22,
+    ok: h => h.ramGb >= 22 && runs(15.6, h),
   },
   {
     id: 'main-large',
@@ -403,6 +440,18 @@ const PICKS: Pick[] = [
     ok: h => vram(h) >= 5900 && h.gpu?.vendor !== 'intel' && h.ramGb >= 22,
   },
   {
+    id: 'enlarge',
+    name: 'SeedVR2 3B',
+    about: 'Enlarges Best quality videos to 1920 x 1080 and keeps their frames consistent.',
+    gb: 4,
+    kind: 'video',
+    files: [
+      ['Comfy-Org/SeedVR2', /seedvr2_3b_int8_convrot\.safetensors$/, 'diffusion_models'],
+      ['Comfy-Org/SeedVR2', /seedvr2_ema_vae_fp16\.safetensors$/, 'vae'],
+    ],
+    ok: h => vram(h) >= 5900 && h.gpu?.vendor !== 'intel' && h.ramGb >= 22,
+  },
+  {
     id: 'video-14b',
     name: 'Wan 2.2 14B',
     about:
@@ -435,10 +484,205 @@ function present(p: Pick): boolean {
     return p.files.every(([, re]) => here.some(f => re.test(f)))
   })
 }
+const isFile = (p: Pick, j: { repo: string; file: string }) =>
+  p.files.some(([repo, re]) => j.repo === repo && re.test(j.file))
+/** Some models share a file, so a download alone does not say which model was asked for. */
+const asked = new Set<string>()
+/** How far the files of a suggested model are, as one job. */
+function modelJob(p: Pick) {
+  if (!asked.has(p.id)) return null
+  const mine = listDownloads().filter(j => isFile(p, j))
+  const all = (state: string) => mine.every(j => j.state === state)
+  if (all('ready')) return null
+  const bad = mine.find(j => j.state === 'failed')
+  const stopped = mine.some(j => j.state === 'stopped')
+  return {
+    state: bad ? ('failed' as const) : stopped ? ('stopped' as const) : ('working' as const),
+    step: all('queued') ? 'Waiting' : mine.some(j => j.state === 'checking') ? 'Checking' : 'Downloading',
+    done: mine.reduce((n, j) => n + j.done, 0),
+    size: p.gb * 1e9,
+    error: bad?.error,
+  }
+}
+/** What is still to fetch, in GB. Half-finished files count, because their room is taken already. */
+function leftGb(p: Pick): number {
+  if (present(p)) return 0
+  const top = p.kind === 'chat' ? 'chat' : 'comfy'
+  let have = 0
+  for (const f of allFiles(path.join(modelsDir(), top))) {
+    const name = f.path.replace(/\.[0-9a-f]{12}\.part$/, '')
+    if (p.files.some(([, re, kind]) => re.test(kind === 'vae' ? `vae/${path.basename(name)}` : path.basename(name))))
+      have += f.size
+  }
+  return Math.max(0, p.gb - have / 1e9)
+}
+function allFiles(dir: string): { path: string; size: number }[] {
+  try {
+    return (fs.readdirSync(dir, { recursive: true }) as string[]).map(f => ({
+      path: f,
+      size: fs.statSync(path.join(dir, f)).size,
+    }))
+  } catch {
+    return []
+  }
+}
 export async function getModel(id: string) {
   const p = PICKS.find(x => x.id === id)
   if (!p) throw new Error('Unknown model.')
+  needPlace()
+  asked.add(id)
   for (const [repo, re, kind] of p.files) await startDownload(repo, re, kind)
+}
+
+// First steps ------------------------------------------------------------
+export type Feature = 'chat' | 'code' | 'image' | 'video'
+const lightest = (h: Hardware) => (PICKS.find(p => p.id === 'light')!.ok(h) ? 'light' : 'tiny')
+const fits = (id: string, h: Hardware) => PICKS.find(p => p.id === id)!.ok(h)
+/** What each kind of work needs. The chat model is part of all of them: it also describes pictures and videos. */
+function needs(f: Feature, h: Hardware): { parts: PartId[]; models: string[] } {
+  const chat = { parts: ['engine'] as PartId[], models: [lightest(h)] }
+  if (f === 'chat') return chat
+  if (f === 'code')
+    return {
+      parts: hasBrowser() ? chat.parts : [...chat.parts, 'browser'],
+      models: fits('main', h) ? [...chat.models, 'main'] : chat.models,
+    }
+  return { parts: [...chat.parts, 'media'], models: [...chat.models, 'image', ...(f === 'video' ? ['video'] : [])] }
+}
+const FEATURES: [Feature, name: string, about: string][] = [
+  ['chat', 'Chat', 'Quick answers, writing, and questions about pictures.'],
+  ['code', 'Coding and agents', 'Builds and fixes things in your folders, and does tasks with several steps.'],
+  ['image', 'Images', 'Makes pictures from a description, up to 1920 x 1080.'],
+  ['video', 'Video', 'Makes short silent videos from a description or a picture.'],
+]
+function featureList(h: Hardware) {
+  return FEATURES.map(([id, name, about]) => {
+    const missing = needs(id, h).models.find(m => !fits(m, h) && m !== 'tiny')
+    const why = missing
+      ? `Needs ${id === 'video' ? 'an NVIDIA or AMD card with 6 GB and 24 GB of memory' : 'an NVIDIA or AMD card with 4 GB and 16 GB of memory'}.`
+      : ''
+    return { id, name, about, why, ...needs(id, h) }
+  })
+}
+/** Download sizes in GB. */
+const PART_GB: Record<PartId, number> = { engine: 0.7, media: 5, browser: 0.2, hermes: 0.3 }
+
+/** The nearest folder that exists already. */
+const existing = (p: string): string => (fs.existsSync(p) ? p : existing(path.dirname(p)))
+const freeGb = (p: string) => {
+  const d = fs.statfsSync(existing(p))
+  return (d.bavail * d.bsize) / 1e9
+}
+const going = () =>
+  [...jobs.values()].some(j => j.state === 'working') ||
+  listDownloads().some(j => ['queued', 'downloading', 'checking'].includes(j.state))
+/** The chosen drive may not be connected. Nothing may be written to where it would be. */
+function away(): string {
+  const dir = settings().filesDir
+  if (!dir) return ''
+  try {
+    checkFolder(path.dirname(dir)) // the folder that was picked, which existed then
+    return ''
+  } catch {
+    return `The drive with your models is not connected: ${dir}. Connect it, or choose another place below.`
+  }
+}
+function needPlace() {
+  const why = away()
+  if (why) throw new Error(why)
+}
+function place() {
+  const folder = settings().filesDir || BASE
+  // Installed programs hold their own location, and running downloads are writing there.
+  const installed =
+    (fs.existsSync(enginesDir()) && fs.readdirSync(enginesDir()).some(f => !f.startsWith('.'))) ||
+    allFiles(path.join(folder, 'models')).some(f => /\.(gguf|safetensors|part)$/.test(f.path))
+  return {
+    folder,
+    usual: BASE,
+    freeGb: freeGb(folder),
+    usualFreeGb: freeGb(BASE),
+    fixed: installed || going(),
+    away: !!away(),
+  }
+}
+/** Keeps models and engines in a folder of their own inside the picked one. Empty goes back to the usual place. */
+export function setPlace(picked: string) {
+  if (place().fixed)
+    throw new Error("Something is installed already or being installed, so the place can't be changed now.")
+  if (!picked) return void saveSettings({ filesDir: '' })
+  const dir = path.join(checkFolder(picked), 'Alcove')
+  if (listProjects().some(p => under(dir, p.folder) || under(p.folder, dir)))
+    throw new Error("Agents can change files in that project, so the engines can't go there. Pick another place.")
+  const probe = path.join(dir, '.probe')
+  try {
+    fs.mkdirSync(probe, { recursive: true })
+    fs.writeFileSync(path.join(probe, 'run'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    fs.symlinkSync('run', path.join(probe, 'link'))
+    execFileSync(path.join(probe, 'link'), { timeout: 5000 })
+  } catch {
+    throw new Error(
+      "Programs can't run from that drive. This is common on drives made for Windows. Pick another place.",
+    )
+  } finally {
+    fs.rmSync(probe, { recursive: true, force: true })
+    if (fs.existsSync(dir) && !fs.readdirSync(dir).length) fs.rmdirSync(dir)
+  }
+  saveSettings({ filesDir: dir })
+}
+/** Starts everything the picked features need. What is here already is left alone. */
+export async function getFeatures(picked: string[]) {
+  const h = await hardware()
+  const list = featureList(h).filter(f => picked.includes(f.id) && !f.why)
+  if (!list.length) throw new Error('Pick at least one thing to do with the app.')
+  const state = await setupState()
+  if (state.system.problem && !hasEngine()) throw new Error(state.system.problem)
+  needPlace()
+  const wanted = (ids: 'parts' | 'models', id: string) => list.some(f => (f[ids] as string[]).includes(id))
+  const parts = state.parts.filter(p => !p.ready && wanted('parts', p.id))
+  const models = state.models.filter(m => !m.ready && wanted('models', m.id))
+  const gb = [...parts, ...models].reduce((n, x) => n + x.left, 0)
+  if (gb && place().freeGb < roomFor(gb))
+    throw new Error(`This needs about ${Math.ceil(roomFor(gb))} GB of free space there.`)
+  // The whole choice is kept, also what can't run right now, such as after a driver update.
+  saveSettings({
+    features: FEATURES.map(f => f[0])
+      .filter(id => picked.includes(id))
+      .join(','),
+  })
+  // Something that was picked before and is not any more stops here.
+  for (const p of state.parts) if (p.job?.state === 'working' && !wanted('parts', p.id)) cancelInstall(p.id)
+  for (const m of state.models) if (m.job?.state === 'working' && !wanted('models', m.id)) cancelInstall(m.id)
+  for (const p of parts) install(p.id as PartId)
+  for (const m of models) await getModel(m.id)
+}
+/** Installed programs take more room than their download, and 10 GB always stays free. */
+const roomFor = (gb: number) => gb * 1.1 + 10
+/** Removes what an install left behind when the app was closed in the middle of it. */
+export function tidyInstalls() {
+  if (!fs.existsSync(enginesDir())) return
+  for (const f of fs.readdirSync(enginesDir()))
+    if (f.startsWith('.new-')) fs.rmSync(path.join(enginesDir(), f), { recursive: true, force: true })
+}
+/** A real try of what was installed: a sentence from the chat model, or a small picture. */
+export async function tryOut(what: string, signal: AbortSignal): Promise<{ text?: string; file?: string; ms: number }> {
+  const t0 = Date.now()
+  const quiet = { say() {}, onText() {}, onThinking() {} }
+  if (what === 'image') {
+    const prompt = 'A small stone alcove with a lit candle and a clay jug, evening light'
+    const { files } = await generate('image', { prompt, width: 768, height: 512 }, quiet.say, signal)
+    return { file: files[0], ms: Date.now() - t0 }
+  }
+  const messages = [{ role: 'user' as const, content: 'Welcome me to my new app in one short, friendly sentence.' }]
+  const r = await complete({
+    model: await modelFor('chat'),
+    activity: 'chat',
+    thinking: 'off',
+    messages,
+    signal,
+    ...quiet,
+  })
+  return { text: r.text.trim(), ms: Date.now() - t0 }
 }
 
 let screen: Check | null = null // slow to find out, so only again when asked
@@ -462,7 +706,7 @@ export async function setupState(fresh = false) {
           ? 'This processor is not supported by the ready-made engine. It needs a 64-bit Intel or AMD processor with AVX2.'
           : hasEngine()
             ? ''
-            : oldSystem(),
+            : oldSystem() || away(),
     },
     parts: [
       {
@@ -470,6 +714,8 @@ export async function setupState(fresh = false) {
         name: 'Model engine',
         about: `llama.cpp ${ENGINE[v].about}`,
         size: `${ENGINE[v].mb} MB`,
+        gb: PART_GB.engine,
+        left: PART_GB.engine,
         ready: hasEngine(),
         job: job('engine'),
         needed: true,
@@ -479,6 +725,8 @@ export async function setupState(fresh = false) {
         name: 'Image and video tools',
         about: 'ComfyUI with its libraries',
         size: 'several GB',
+        gb: PART_GB.media,
+        left: PART_GB.media,
         ready: !!comfyFolder() && !jobs.has('media'),
         job: job('media'),
         needed: false,
@@ -488,7 +736,9 @@ export async function setupState(fresh = false) {
         name: 'Browser for agents',
         about: 'Only needed when no Chrome or Chromium is installed',
         size: '180 MB',
-        ready: hasBrowser(),
+        gb: PART_GB.browser,
+        left: PART_GB.browser,
+        ready: hasBrowser() && !jobs.has('browser'),
         job: job('browser'),
         needed: false,
       },
@@ -497,20 +747,24 @@ export async function setupState(fresh = false) {
         name: 'Hermes Agent',
         about: 'A second agent with its own memory and skills',
         size: '250 MB',
+        gb: PART_GB.hermes,
+        left: PART_GB.hermes,
         ready: hermesReady() && !jobs.has('hermes'),
         job: job('hermes'),
         needed: false,
       },
     ],
     checks: [
-      { id: 'sandbox', name: 'Sandbox for commands', ...sandboxState() },
-      { id: 'screen', name: 'PC navigation', ...screen },
+      { id: 'engine', name: 'Libraries for the engine', ...engineLibraries(), ask: canAsk() },
+      { id: 'sandbox', name: 'Sandbox for commands', ...sandboxState(), ask: canAsk() },
+      { id: 'screen', name: 'PC navigation', ...screen, ask: canAsk() },
       {
         id: 'claude',
         name: 'Claude Code',
         ok: claude,
         reason: claude ? '' : 'Optional. Install the claude command yourself to use it in this app.',
         command: '',
+        ask: false,
       },
     ],
     models: PICKS.map(p => ({
@@ -521,7 +775,12 @@ export async function setupState(fresh = false) {
       kind: p.kind,
       fits: p.ok(h),
       ready: present(p),
+      left: leftGb(p),
+      job: modelJob(p),
     })),
-    suggested: PICKS.find(p => p.id === 'light')!.ok(h) ? 'light' : 'tiny',
+    suggested: lightest(h),
+    features: featureList(h),
+    place: place(),
+    shortcuts: shortcuts(),
   }
 }

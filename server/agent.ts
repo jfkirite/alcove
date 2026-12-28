@@ -18,7 +18,7 @@ import { claimDesktop, stopDesktop } from './desktop.ts'
 import { harnesses, runHarness, type HarnessId } from './harness.ts'
 import { imageDataUrl } from './media.ts'
 import type { Approval } from './config.ts'
-import { notifyApproval } from './notify.ts'
+import { notifyApproval, notifyDone } from './notify.ts'
 import { placeFor, samePlace, type Place } from './projects.ts'
 import { examine, runTool, schemas, toolsFor, traits, type Switches } from './tools.ts'
 import type { Target } from './browser.ts'
@@ -292,6 +292,20 @@ export function fit(sys: string, msgs: ChatMessage[], tools: unknown[], context:
   return [{ role: 'system', content: sys }, ...list.map(({ synthetic: _s, ...m }) => m)]
 }
 
+const OVER = { progress: undefined, share: undefined, left: undefined, rough: undefined }
+/** Shows what a step is doing. Pictures and videos also know how far they are. Tiny changes are not worth sending. */
+function showProgress(run: Run, part: ToolPart) {
+  return (progress: string, share?: number, left?: number, rough?: boolean) => {
+    const now = {
+      progress,
+      share: share && Math.round(share * 200) / 200,
+      left: left && Math.round(left / 5) * 5,
+      rough,
+    }
+    if (part.progress !== now.progress || part.share !== now.share || part.left !== now.left) run.patch(part, now)
+  }
+}
+
 type Turn = { mode: Mode; model: string; switches: Switches }
 
 /** The agent loop: ask the model, run the tools it picks, repeat until it answers. */
@@ -384,7 +398,7 @@ async function loop(run: Run, history: Past[], t: Turn, depth = 0): Promise<stri
               place: run.place,
               target: go.target,
               signal: run.ctl.signal,
-              say: s => run.patch(part, { progress: s }),
+              say: showProgress(run, part),
               delegate: (task, title) => delegate(run, task, title, t, depth),
             })
             run.patch(part, {
@@ -392,7 +406,7 @@ async function loop(run: Run, history: Past[], t: Turn, depth = 0): Promise<stri
               result: out.text,
               media: out.media,
               ms: Date.now() - s0,
-              progress: undefined,
+              ...OVER,
             })
           }
         } catch (e) {
@@ -400,7 +414,7 @@ async function loop(run: Run, history: Past[], t: Turn, depth = 0): Promise<stri
             state: 'failed',
             result: run.ctl.signal.aborted ? 'Stopped.' : (e as Error).message,
             ms: Date.now() - s0,
-            progress: undefined,
+            ...OVER,
             needs: undefined,
           })
         }
@@ -441,7 +455,7 @@ function begin(chat: Chat, mode: Mode, parts: Part[], work: (run: Run) => Promis
       stopDesktop(run.id)
       for (const p of run.parts)
         if (p.type === 'tool' && (p.state === 'running' || p.state === 'waiting'))
-          run.patch(p, { state: 'failed', needs: undefined, progress: undefined, result: p.result ?? 'Stopped.' })
+          run.patch(p, { state: 'failed', needs: undefined, ...OVER, result: p.result ?? 'Stopped.' })
       run.ended = true
       run.save()
       run.emit({ t: 'end' })
@@ -459,7 +473,7 @@ export function send(
     model: string
     switches: Switches
     harness: HarnessId
-    size?: { width?: number; height?: number; seconds?: number }
+    size?: { width?: number; height?: number; seconds?: number; photo?: boolean; best?: boolean }
   },
 ): Run {
   const text = parts
@@ -481,15 +495,16 @@ export function send(
         const r = await runTool(part.name, part.args, {
           place: run.place,
           signal: run.ctl.signal,
-          say: s => run.patch(part, { progress: s }),
+          say: showProgress(run, part),
           delegate: async () => '',
         })
-        run.patch(part, { state: 'done', result: r.text, media: r.media, ms: Date.now() - t0, progress: undefined })
+        run.patch(part, { state: 'done', result: r.text, media: r.media, ms: Date.now() - t0, ...OVER })
+        if (Date.now() - t0 > 60_000) notifyDone(`Your ${o.mode === 'video' ? 'video' : 'picture'} is ready`, text)
       } catch (e) {
         run.patch(part, {
           state: 'failed',
           result: run.ctl.signal.aborted ? 'Stopped.' : (e as Error).message,
-          progress: undefined,
+          ...OVER,
         })
       }
       return

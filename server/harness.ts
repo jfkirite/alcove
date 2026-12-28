@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
-import { DATA, HARNESS, settings } from './config.ts'
+import { DATA, harnessDir, settings } from './config.ts'
 import type { Message, Part } from './db.ts'
 import type { Run } from './agent.ts'
 import { findGit, sandboxedProgram, tidyGit } from './sandbox.ts'
@@ -13,7 +13,6 @@ import { sockets } from './tools.ts'
 
 export type HarnessId = 'alcove' | 'hermes' | 'claude-code'
 type ToolPart = Extract<Part, { type: 'tool' }>
-const HERMES = path.join(HARNESS, 'hermes')
 
 export function harnesses(): {
   id: HarnessId
@@ -128,6 +127,7 @@ const ended = (c: ChildProcess) =>
 async function hermes(run: Run, prompt: string, model: string) {
   const before = await findGit(run.place.folder)
   run.ctl.signal.throwIfAborted() // nothing below waits until Stop is being listened for
+  const HERMES = path.join(harnessDir(), 'hermes')
   // Written outside the sandbox home, which the agent could have filled with links, and copied in from inside.
   const config = path.join(DATA, 'run', `hermes-${run.id}.yaml`)
   fs.writeFileSync(

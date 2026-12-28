@@ -5,7 +5,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import { pipeline } from 'node:stream'
 import { chatOrThrow, runFlow, runFor, runs, send, type Event } from './agent.ts'
-import { autostart, refreshAutostart, setAutostart } from './autostart.ts'
+import { autostart, refreshAutostart, setAutostart, setShortcuts } from './autostart.ts'
 import { closeBrowser, setBrowserProxy } from './browser.ts'
 import { DATA, ROOT, saveSettings, secretFile, settings } from './config.ts'
 import * as db from './db.ts'
@@ -20,6 +20,7 @@ import {
   modelFor,
   shutdownEngine,
   unloadAll,
+  warmUp,
   type ChatMessage,
 } from './engine.ts'
 import { harnesses, type HarnessId } from './harness.ts'
@@ -35,10 +36,22 @@ import {
   setMcpProxy,
   type Shared,
 } from './mcp.ts'
-import { generate, listWorkflows, mediaFile, saveImage } from './media.ts'
+import { generate, howLong, listWorkflows, mediaFile, saveImage } from './media.ts'
 import { startProxies } from './net.ts'
-import { cancelAll, cancelInstall, getModel, install, setupState, type PartId } from './setup.ts'
+import {
+  cancelAll,
+  cancelInstall,
+  getFeatures,
+  getModel,
+  install,
+  setPlace,
+  setupState,
+  tidyInstalls,
+  tryOut,
+  type PartId,
+} from './setup.ts'
 import { listInside, openInside, readInside } from './files.ts'
+import { hasEngine, installSystem } from './system.ts'
 import { checkNew, listFolders, placeFor } from './projects.ts'
 import { sockets, webFetch, webSearch } from './tools.ts'
 
@@ -159,7 +172,7 @@ const shared: Shared[] = [
     },
     run: async (a, s) => {
       const r = await generate('video', a, () => {}, s)
-      return r.files.map(mediaFile).join('\n')
+      return [...r.files.map(mediaFile), r.summary.replace(' The user can already see the result.', '')].join('\n')
     },
   },
   {
@@ -220,10 +233,15 @@ const api: Record<string, Handler> = {
   }),
   'POST settings': b => {
     const { gpuUse, idleMinutes } = settings(),
-      s = saveSettings(b)
+      s = saveSettings({ ...b, filesDir: settings().filesDir })
     if (s.gpuUse !== gpuUse || s.idleMinutes !== idleMinutes) gpuSettingsChanged(s.gpuUse !== gpuUse)
     return s
   },
+  'POST estimate': b =>
+    howLong(b.mode === 'video' ? 'video' : 'image', { ...(b.size as object), image: b.image === true }),
+  'POST warm': async b => ({
+    started: settings().warmUp && b.harness !== 'claude-code' && warmUp(await pick(b, String(b.mode))),
+  }),
   'GET app': () => {
     const e = engineState()
     return {
@@ -241,9 +259,14 @@ const api: Record<string, Handler> = {
   'GET setup': (_b, _i, q) => setupState(q.has('fresh')),
   'POST setup/install': b => install(String(b.part) as PartId),
   'POST setup/cancel': b => {
-    cancelInstall(String(b.part) as PartId)
+    cancelInstall(String(b.part))
   },
   'POST setup/model': b => getModel(String(b.id)),
+  'POST setup/place': b => setPlace(String(b.folder ?? '')),
+  'POST setup/features': b => getFeatures(Array.isArray(b.features) ? b.features.map(String) : []),
+  'POST setup/shortcuts': b => setShortcuts({ menu: b.menu === true, desktop: b.desktop === true }),
+  'POST setup/system': b => installSystem(String(b.id)),
+  'POST setup/try': b => tryOut(String(b.what), AbortSignal.timeout(280_000)),
   'GET chats/:id': (_b, id) => ({ chat: chatOrThrow(id), messages: db.getMessages(id), runId: runFor(id)?.id }),
   'DELETE chats/:id': (_b, id) => {
     runFor(id)?.ctl.abort()
@@ -559,6 +582,11 @@ modelGate.listen(sockets.model)
 setBrowserProxy(proxies.port)
 setMcpProxy(proxies.socket)
 db.closeInterrupted()
+tidyInstalls()
+// Someone who can use the app already is not sent through the first steps.
+const known = settings()
+if (!known.setupDone && !known.features && (known.externalUrl || (hasEngine() && listModels().length)))
+  saveSettings({ setupDone: true })
 server.on('error', e => {
   console.error((e as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'Alcove is already running.' : e.message)
   process.exit(1)

@@ -49,6 +49,12 @@ export function inspect(): string[] {
     return c
   }
   const all: any[] = [...top.querySelectorAll<HTMLElement>('*')].filter(shown)
+  for (const e of top.querySelectorAll<HTMLElement>('.prompt button, .item button, .dialog button')) {
+    if (!shown(e)) continue
+    const r = e.getBoundingClientRect()
+    const box = e.closest('.prompt, .item, .dialog')!.getBoundingClientRect()
+    if (r.right > box.right + 0.5 || r.left < box.left - 0.5) say('sticks out of its box', e)
+  }
   if (document.documentElement.scrollWidth > innerWidth)
     say('page is wider than the window', document.body, String(document.documentElement.scrollWidth - innerWidth))
   const rgba = (c: string) => {

@@ -161,7 +161,7 @@
   min-height: 60px;
   padding: 12px;
 }
-.toolbar .space {
+.space {
   flex: 1;
 }
 .banner {

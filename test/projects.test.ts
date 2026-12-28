@@ -15,7 +15,7 @@ const { checkFolder, checkNew } = await import('../server/projects.ts'),
   { gitCommit, runCommand } = await import('../server/sandbox.ts'),
   { startProxies } = await import('../server/net.ts'),
   { traits } = await import('../server/tools.ts'),
-  { bestWorkflow, filesIn, fill, listWorkflows, readWorkflow } = await import('../server/media.ts')
+  { bestWorkflow, split, filesIn, fill, listWorkflows, plainPhoto, readWorkflow } = await import('../server/media.ts')
 const proj = path.join(base, 'site'),
   home = path.join(tmp, 'home')
 let px: Awaited<ReturnType<typeof startProxies>>
@@ -133,19 +133,72 @@ test('file changes ask first only inside a project', () => {
   assert.equal(traits('desktop_click').host, true)
 })
 test('workflows fill in completely and keep number types', () => {
-  for (const f of ['image', 'video', 'video-from-image'].flatMap(listWorkflows)) {
+  const kinds = [
+    'image',
+    'image-large',
+    'video',
+    'video-from-image',
+    'video-continue',
+    'video-best',
+    'video-enlarge',
+  ].map(listWorkflows)
+  assert.deepEqual(
+    kinds.map(k => k.length),
+    [2, 2, 1, 2, 1, 1, 1],
+    'steps of the work are not offered as choices of their own',
+  )
+  const extra = {
+    cropWidth: 640,
+    cropHeight: 470,
+    firstWidth: 432,
+    firstHeight: 320,
+    video: 'x.mp4',
+    overlap: 5,
+    takeFrom: 44,
+  }
+  for (const f of kinds.flat()) {
     const { graph } = readWorkflow(f),
-      g = fill(graph, { prompt: 'a "b" {{seed}}', seed: 5, width: 640, height: 480, frames: 49, image: 'x.png' })
+      g = fill(graph, {
+        prompt: 'a "b" {{seed}}',
+        seed: 5,
+        width: 640,
+        height: 480,
+        frames: 49,
+        image: 'x.png',
+        ...extra,
+      })
     assert.ok(!('_alcove' in graph))
     assert.ok(!JSON.stringify(g).replace('{{seed}}', '').includes('{{'), f)
     assert.ok(JSON.stringify(g).includes('"width":640'), f)
-    assert.ok(filesIn(graph).length >= 3)
+    assert.ok(filesIn(graph).length >= 2)
   }
+})
+test('a long video is split into clips that add up, each of a length the model can make', () => {
+  assert.deepEqual(split(49, 120), [49])
+  assert.deepEqual(split(121, 120), [121])
+  assert.deepEqual(split(241, 120), [121, 120])
+  assert.deepEqual(split(73, 48), [49, 24])
+  assert.deepEqual(split(121, 48), [49, 48, 24])
+  assert.deepEqual(split(721, 120), [121, 120, 120, 120, 120, 120])
+  for (const seconds of [6, 7, 10, 13, 15, 20, 30]) {
+    const total = Math.round((seconds * 24) / 4) * 4 + 1
+    const parts = split(total, 120)
+    assert.equal(
+      parts.reduce((a, b) => a + b),
+      total,
+    )
+    // A later clip also holds the 5 frames it takes over. The model makes 4n + 1 frames.
+    for (const [i, n] of parts.entries()) assert.equal((n + (i ? 5 : 0)) % 4, 1)
+    assert.ok(Math.max(...parts) <= 121)
+  }
+})
+test('photo wording never names a camera, which would appear in the picture', () => {
+  assert.match(plainPhoto('A red kite.'), /photograph.* A red kite\. /)
+  assert.ok(!/camera|lens|sensor|photographer/i.test(plainPhoto('x')))
 })
 test('stronger computers get stronger image and video models, if they are installed', async () => {
   const pc = (gb: number, ram: number) => ({
       cpu: '',
-      threads: 8,
       avx2: true,
       ramGb: ram,
       vulkan: true,
@@ -156,6 +209,8 @@ test('stronger computers get stronger image and video models, if they are instal
     await bestWorkflow('image', pc(gb, ram), all),
     await bestWorkflow('video-from-image', pc(gb, ram), all),
   ]
+  assert.equal(await bestWorkflow('image-large', pc(6, 24), all), 'image-large-z-image-turbo.json')
+  assert.equal(await bestWorkflow('image-large', pc(24, 64), all), 'image-large-z-image-turbo-full.json')
   assert.deepEqual(await at(6, 24), ['image-z-image-turbo.json', 'video-from-image-wan-2.2-turbo.json'])
   assert.deepEqual(await at(24, 64), ['image-z-image-turbo-full.json', 'video-from-image-wan-2.2-14b.json'])
   assert.equal(

@@ -7,13 +7,10 @@ export const ROOT = path.resolve(import.meta.dirname, '..')
 /** Where everything the app makes or downloads is kept. The packaged app sets this to a folder in the user's home. */
 export const BASE = process.env.ALCOVE_HOME ?? ROOT
 export const DATA = process.env.ALCOVE_DATA ?? path.join(BASE, 'data')
-const MODELS = process.env.ALCOVE_MODELS ?? path.join(BASE, 'models')
 export const WORKSPACE = process.env.ALCOVE_WORKSPACE ?? path.join(BASE, 'workspace')
-export const ENGINES = path.join(BASE, 'engines')
-export const HARNESS = path.join(BASE, 'harness')
 export const MEDIA = path.join(DATA, 'media')
 export const WORKFLOWS = [path.join(ROOT, 'workflows'), path.join(BASE, 'workflows')]
-for (const d of [DATA, MODELS, WORKSPACE, MEDIA]) fs.mkdirSync(d, { recursive: true })
+for (const d of [DATA, WORKSPACE, MEDIA]) fs.mkdirSync(d, { recursive: true })
 fs.chmodSync(DATA, 0o700)
 export const VERSION: string = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
 /** One of this app's own secret keys, made on first use. */
@@ -37,14 +34,20 @@ export type Settings = {
   theme: 'system' | 'light' | 'dark'
   instructions: string
   approval: Approval
+  /** Where models and engines go, which take the most space. Empty keeps them beside the chats. Only setup changes it. */
+  filesDir: string
   modelsDir: string
   setupDone: boolean
+  /** What was picked during setup, separated by commas. */
+  features: string
   chatModel: string
   codeModel: string
   chatThinking: 'off' | 'short' | 'full'
   contextSize: number
   /** Minutes without use before the model leaves the graphics card. 0 keeps it loaded. */
   idleMinutes: number
+  /** Loads the model as soon as the user starts to type, so the answer comes sooner. */
+  warmUp: boolean
   /** full: as much of the card as helps. share: leaves about half of it for games and other programs. */
   gpuUse: 'full' | 'share'
   llamaServer: string
@@ -66,13 +69,16 @@ const DEFAULTS: Settings = {
   theme: 'system',
   instructions: '',
   approval: 'ask',
+  filesDir: '',
   modelsDir: '',
   setupDone: false,
+  features: '',
   chatModel: '',
   codeModel: '',
   chatThinking: 'short',
   contextSize: 32768,
   idleMinutes: 5,
+  warmUp: true,
   gpuUse: 'full',
   llamaServer: '',
   externalUrl: '',
@@ -103,7 +109,10 @@ try {
 }
 
 export const settings = () => current
-export const modelsDir = () => current.modelsDir || MODELS
+const files = () => current.filesDir || BASE
+export const modelsDir = () => current.modelsDir || process.env.ALCOVE_MODELS || path.join(files(), 'models')
+export const enginesDir = () => path.join(files(), 'engines')
+export const harnessDir = () => path.join(files(), 'harness')
 
 const isLoopback = (u: string) => {
   try {

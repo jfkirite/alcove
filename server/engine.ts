@@ -4,8 +4,8 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { DATA, ENGINES, modelsDir, settings } from './config.ts'
-import { comfyFolder, enginePath, hardware, type Hardware } from './system.ts'
+import { DATA, enginesDir, modelsDir, settings } from './config.ts'
+import { comfyFolder, enginePath, hardware, heldTo, type Hardware } from './system.ts'
 
 export type LocalModel = { id: string; name: string; sizeGb: number; vision: boolean; moe: boolean }
 export type Activity = 'idle' | 'chat' | 'code' | 'agent' | 'image' | 'video'
@@ -268,7 +268,7 @@ async function launch(
     env: {
       ...process.env,
       LLAMA_API_KEY: key,
-      ...(path.isAbsolute(enginePath()) && enginePath().startsWith(ENGINES)
+      ...(path.isAbsolute(enginePath()) && enginePath().startsWith(enginesDir())
         ? { LD_LIBRARY_PATH: path.dirname(enginePath()) }
         : {}),
     },
@@ -344,7 +344,8 @@ export function complete(o: {
   onText: (t: string) => void
   onThinking: (t: string) => void
 }): Promise<Reply> {
-  if (gpu.waiting) o.say('Waiting for the graphics card to finish another job')
+  if (warming && warming.model !== o.model) warming.ctl.abort()
+  if (gpu.waiting && !warming) o.say('Waiting for the graphics card to finish another job')
   return gpu.run(async () => {
     clearTimeout(idleTimer)
     activity = o.activity
@@ -375,6 +376,26 @@ export function complete(o: {
       rest()
     }
   }, o.signal)
+}
+
+let warming: { model: string; ctl: AbortController } | null = null
+/** Loads a model ahead of a message. Real work always goes first, and an unused model leaves again like any other. */
+export function warmUp(model: string): boolean {
+  if (gpu.waiting || !model || settings().externalUrl || (child && loaded === model)) return false
+  const mine = (warming = { model, ctl: new AbortController() })
+  const load = async () => {
+    clearTimeout(idleTimer)
+    await freeComfy()
+    await loadModel(model, () => {}, mine.ctl.signal)
+  }
+  void gpu
+    .run(load, mine.ctl.signal)
+    .catch(() => {}) // the message itself will say what is wrong
+    .finally(() => {
+      if (warming === mine) warming = null
+      rest()
+    })
+  return true
 }
 
 /** How long the model may reason before it answers. */
@@ -458,7 +479,8 @@ export function withComfy<T>(
   signal: AbortSignal,
   job: () => Promise<T>,
 ): Promise<T> {
-  if (gpu.waiting) say('Waiting for the graphics card to finish another job')
+  warming?.ctl.abort()
+  if (gpu.waiting && !warming) say('Waiting for the graphics card to finish another job')
   return gpu.run(async () => {
     clearTimeout(idleTimer)
     activity = kind
@@ -494,9 +516,16 @@ async function startComfy(say: (s: string) => void, signal: AbortSignal) {
   let mine = comfy
   if (!alive(mine)) {
     const room = settings().gpuUse === 'share' ? roomMb(await hardware()) : 0
+    // The app has its own copy of every result by now.
+    if (!settings().comfyDir) fs.rmSync(path.join(dir, 'output/alcove-copies'), { recursive: true, force: true })
+    // Half of the memory stays free, so the computer can be used while a video is made. This costs no time.
+    // Smaller computers get less than half, because the models need about 10 GB to work with.
+    const half = Math.floor((await hardware()).ramGb / 2)
+    const [program, ...before] = [...heldTo(Math.max(10, half)), path.join(dir, '.venv/bin/python')]
     mine = comfy = spawn(
-      path.join(dir, '.venv/bin/python'),
+      program,
       [
+        ...before,
         'main.py',
         '--listen',
         '127.0.0.1',
@@ -506,6 +535,7 @@ async function startComfy(say: (s: string) => void, signal: AbortSignal) {
         '--disable-partner-nodes',
         '--extra-model-paths-config',
         paths,
+        ...(settings().comfyDir ? [] : ['--cache-ram', String(half)]),
         ...(room ? ['--vram-headroom', (room / 1024).toFixed(1)] : []),
       ],
       { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] },

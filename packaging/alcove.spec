@@ -19,6 +19,10 @@ BuildArch:      x86_64
 Requires:       xdg-utils
 Requires:       ca-certificates
 Requires:       fontconfig
+# The model engine that setup downloads is built against these.
+Requires:       libgomp.so.1()(64bit)
+Requires:       libssl.so.3()(64bit)
+Requires:       libstdc++.so.6()(64bit)
 Requires:       (dejavu-sans-fonts or dejavu-fonts or google-noto-sans-fonts)
 Recommends:     bubblewrap
 %description
